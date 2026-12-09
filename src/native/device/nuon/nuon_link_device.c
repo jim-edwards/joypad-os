@@ -400,22 +400,6 @@ static bool routine(uint8_t a, bool read)
 
 #define BURST_GAP_US 3000   // data words of a burst must follow within this
 
-// A frame that is surely a command, not a data word of a burst: even parity
-// (commands carry a parity bit, data words do not) and a register the BIOS
-// polls. Used to give up on a burst whose data words never came.
-static bool surely_command(uint32_t word)
-{
-    if (eparity(word) || (word & ~1u) == 0x01400000)
-        return (word & ~1u) == 0x01400000;
-    switch ((word >> 17) & 0xFF) {
-    case 0x10: case 0x20: case 0x25: case 0x26: case 0x27: case 0x30: case 0x31:
-    case 0x32: case 0x34: case 0x35: case 0x80: case 0x84: case 0x88: case 0x90:
-    case 0x94: case 0x99: case 0xB1: case 0xB4:
-        return true;
-    }
-    return false;
-}
-
 // One Polyface device the adapter presents. The adapter can be two at once
 // (serial port and gamepad): the BIOS enumerates them one after the other
 // and addresses each by the ID it branded it with (bits 31:27 of a frame).
@@ -481,7 +465,8 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
 
         // Data words of a multi-byte write
         if (bw_words > 0) {
-            if (now - bw_last <= BURST_GAP_US && !surely_command(word)) {
+            // Data words go out with the 33rd bit clear, commands with it set
+            if (now - bw_last <= BURST_GAP_US && !bit32) {
                 // The HAL's CRC runs over every byte of every data word, the
                 // zero padding after the last data byte included.
                 for (int k = 0; k < 4; k++) {
