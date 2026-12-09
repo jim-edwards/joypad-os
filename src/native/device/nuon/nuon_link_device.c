@@ -152,7 +152,7 @@ RING(tty_out, uint8_t, 1024)    // UART THR -> PC
 RING(tty_in, uint8_t, 256)      // PC -> UART RBR
 RING(link_out, uint8_t, 1024)   // LINK_PUT -> PC
 RING(link_in, uint32_t, 256)    // PC -> LINK_POLL
-RING(logq, nuonlink_log_t, 512)
+RING(logq, nuonlink_log_t, 1024)
 
 int nuonlink_tty_out_read(void) { uint8_t b; return tty_out_pop(&b) ? b : -1; }
 bool nuonlink_tty_in_write(uint8_t b) { return tty_in_push(b); }
@@ -377,14 +377,10 @@ void nuonlink_init(void)
 // Frames that arrive many times a second and are not logged unless verbose
 static bool routine(uint8_t a, bool read)
 {
-    switch (a) {
-    case 0x80: case 0x84: case 0x88: case 0x30: case 0x31: case 0x32:
-    case 0x26: case LINK_A_POLL:
-        return true;
-    case 0x27: case 0x35: case 0x99:
-        return read;
-    }
-    return false;
+    // Only the status polls the BIOS sends every 5 ms once a device is up;
+    // everything else is wanted while enumeration is being worked out.
+    (void)read;
+    return a == 0x84 || a == 0x88 || a == LINK_A_POLL;
 }
 
 // ============================================================================
