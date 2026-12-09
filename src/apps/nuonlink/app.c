@@ -183,6 +183,13 @@ static void console_command(char c)
         snprintf(line, sizeof line, "answer control bit mode %d (0 all 0, 1 all 1, 2 MAGIC 1, 3 all but polls 1)\r\n", nuonlink_toggle_reply_ctrl());
         log_puts(line);
         break;
+    case 'U': {
+        static bool up;
+        up = !up;
+        gpio_set_pulls(2, up, !up);
+        log_puts(up ? "DATA pull-up on (shows when the player lets go)\r\n" : "DATA pull-down (default)\r\n");
+        break;
+    }
     case 'u': {
         // Does anything hold DATA low between frames? Pull it up weakly
         // (about 50 kOhm) for 100 ms and see how much of the time it is high.
