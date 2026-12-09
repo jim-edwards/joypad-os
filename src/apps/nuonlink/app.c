@@ -81,8 +81,12 @@ static void print_entry(const nuonlink_log_t *e)
                  uart_reg_name(e->arg, false), (unsigned long)(e->answer >> 24));
         break;
     case LOGK_BURST_W:
-        snprintf(line, sizeof line, "%10lu BURST  data[%u] %08lx b32=%u\r\n", (unsigned long)e->time_us,
-                 e->arg, (unsigned long)w, e->bit32);
+        if (e->answered)
+            snprintf(line, sizeof line, "%10lu BURST  data[%u] %08lx b32=%u, ack %08lx\r\n", (unsigned long)e->time_us,
+                     e->arg, (unsigned long)w, e->bit32, (unsigned long)e->answer);
+        else
+            snprintf(line, sizeof line, "%10lu BURST  data[%u] %08lx b32=%u\r\n", (unsigned long)e->time_us,
+                     e->arg, (unsigned long)w, e->bit32);
         break;
     case LOGK_DROP:
         if (e->arg)

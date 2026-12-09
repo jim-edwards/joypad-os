@@ -449,6 +449,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
     int bw_words = 0, bw_index = 0, bw_bytes = 0;
     uint8_t bw_reg = 0;
     uint32_t bw_last = 0;
+    uint16_t bw_crc = 0;
 
     while (1) {
         uint64_t packet = 0;
@@ -483,12 +484,21 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             if (now - bw_last <= BURST_GAP_US && !surely_command(word)) {
                 for (int k = 0; k < 4 && bw_bytes > 0; k++, bw_bytes--) {
                     uint8_t b = (uint8_t)(word >> (24 - 8 * k));
+                    bw_crc = crc_byte(b, bw_crc);
                     if (bw_reg == 0x10) uart_write(mem_addr & 7, b);
                 }
-                log_frame(LOGK_BURST_W, (uint8_t)bw_index, word, bit32, false, 0);
                 bw_index++;
                 bw_last = now;
                 bw_words--;
+                if (bw_bytes == 0) {
+                    // all bytes in: acknowledge with their CRC-16 (the HAL
+                    // queues these writes expecting two CRC bytes back)
+                    respond((uint32_t)bw_crc << 16);
+                    bw_words = 0;
+                    log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, true, (uint32_t)bw_crc << 16);
+                } else {
+                    log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, false, 0);
+                }
                 continue;
             }
             bw_words = 0;               // no data words came: log and carry on
@@ -687,6 +697,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                 bw_bytes = S;
                 bw_words = (S + 2 + 3) / 4;
                 bw_index = 0;
+                bw_crc = 0;
                 bw_reg = A;
                 bw_last = now;
                 log_frame(LOGK_FRAME, 0, word, bit32, false, 0);
