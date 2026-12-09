@@ -47,7 +47,7 @@ void app_init(void)
 // ============================================================================
 
 static bool verbose;
-static int identity;
+static int identity = NUONLINK_ID_BOTH;
 static int dump_pos = -1;               // capture dump in progress: next word
 
 static void log_puts(const char *s)
@@ -117,10 +117,12 @@ static void console_command(char c)
         log_puts(verbose ? "verbose on: every frame\r\n" : "verbose off\r\n");
         break;
     case 'i':
-        identity = identity == NUONLINK_ID_TTY0 ? NUONLINK_ID_GAMEPAD
-                 : identity == NUONLINK_ID_GAMEPAD ? NUONLINK_ID_NONE : NUONLINK_ID_TTY0;
+        identity = identity == NUONLINK_ID_BOTH ? NUONLINK_ID_TTY0
+                 : identity == NUONLINK_ID_TTY0 ? NUONLINK_ID_GAMEPAD
+                 : identity == NUONLINK_ID_GAMEPAD ? NUONLINK_ID_NONE : NUONLINK_ID_BOTH;
         nuonlink_set_identity(identity);
-        log_puts(identity == NUONLINK_ID_TTY0 ? "identity: serial port 0x3041\r\n"
+        log_puts(identity == NUONLINK_ID_BOTH ? "identity: serial port and gamepad\r\n"
+                 : identity == NUONLINK_ID_TTY0 ? "identity: serial port 0x3041\r\n"
                  : identity == NUONLINK_ID_GAMEPAD ? "identity: gamepad (A presses A for 0.3 s)\r\n"
                                                    : "identity: none (raw link only)\r\n");
         break;

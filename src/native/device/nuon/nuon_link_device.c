@@ -258,7 +258,7 @@ int nuonlink_toggle_reply_ctrl(void)
     reply_ctrl = (reply_ctrl + 1) % 4;
     return reply_ctrl;
 }
-static volatile int identity = NUONLINK_ID_TTY0;
+static volatile int identity = NUONLINK_ID_BOTH;
 static volatile uint32_t n_frames, n_answers, n_logged;
 static uint8_t log_dropped;
 
@@ -416,19 +416,34 @@ static bool surely_command(uint32_t word)
     return false;
 }
 
+// One Polyface device the adapter presents. The adapter can be two at once
+// (serial port and gamepad): the BIOS enumerates them one after the other
+// and addresses each by the ID it branded it with (bits 31:27 of a frame).
+typedef struct {
+    bool on;                // part of the current identity
+    bool serial;            // the UART, else a gamepad
+    bool branded;
+    uint8_t id, channel, atod, mode_read, sw1_read;
+    bool atod_done, have_mode, have_sw1;
+    uint16_t state;
+} pfdev_t;
+
+static void pfdev_setup(pfdev_t dev[2], int ident)
+{
+    memset(dev, 0, 2 * sizeof dev[0]);
+    dev[0].serial = true;
+    dev[0].on = ident == NUONLINK_ID_TTY0 || ident == NUONLINK_ID_BOTH;
+    dev[1].on = ident == NUONLINK_ID_GAMEPAD || ident == NUONLINK_ID_BOTH;
+    dev[0].atod = dev[1].atod = 0x80;
+}
+
 void __not_in_flash_func(nuonlink_core1_task)(void)
 {
     *(volatile uint32_t *)0x40030000 = (1u << 4);   // core 1 bus priority
 
-    uint8_t id = 0, channel = 0;
-    bool alive = false, tagged = false, branded = false;
-    uint16_t state = 0;
-    uint8_t atod = 0x80;
-    bool atod_done = false;             // a conversion finished, not yet seen
+    pfdev_t dev[2];
+    pfdev_setup(dev, identity);
     uint8_t mem_addr = 0;               // UART register selected with A=0x20
-    uint8_t req_mask = 0;
-    uint8_t mode_read = 0, sw1_read = 0;
-    bool have_mode = false, have_sw1 = false;
 
     // multi-byte write in progress
     int bw_words = 0, bw_index = 0, bw_bytes = 0;
@@ -445,19 +460,20 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         uint32_t word = (uint32_t)packet;
         if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
             cap_start();
+        if (reset_request) {
+            pfdev_setup(dev, identity);
+            bw_words = 0;
+            reset_request = false;
+        }
         if (adopt_id >= 0) {
-            id = (uint8_t)adopt_id; alive = true; branded = true; tagged = false;
-            bw_words = 0; atod_done = false;
+            dev[0].on = true; dev[0].branded = true; dev[0].id = (uint8_t)adopt_id;
+            dev[0].atod_done = false;
+            bw_words = 0;
             // the UART as the BIOS left it (N501 init values), ready to send:
             // the pending THRE interrupt wakes a driver that is waiting
             uart_lcr = 0x03; uart_dll = 0x0C; uart_dlm = 0; uart_fcr = 0x57;
             uart_ier = 0x03; uart_mcr = 0xAB; uart_efr = 0xD0; thre_pending = true;
             adopt_id = -1;
-        }
-        if (reset_request) {
-            id = 0; alive = tagged = branded = false; state = 0; channel = 0;
-            have_mode = have_sw1 = false; bw_words = 0; atod_done = false;
-            reset_request = false;
         }
         uint8_t bit32 = (uint8_t)((packet >> 32) & 1);
         n_frames++;
@@ -485,14 +501,14 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         uint8_t C8 = (word >> 1) & 0xFF;
         bool rd = (word >> 25) & 1;
         bool imm = (word >> 26) & 1;
+        uint8_t to = word >> 27;
         bool answered = false;
         uint32_t ans = 0;
         bool handled = true;
 
         {
-            uint8_t a = (word >> 17) & 0xFF;
-            bool poll = a == 0x80 || a == 0x84 || a == 0x88;
-            set_ctrl(reply_ctrl == 1 ? 1 : reply_ctrl == 2 ? a == 0x90 : reply_ctrl == 3 ? !poll : 0);
+            bool poll = A == 0x80 || A == 0x84 || A == 0x88;
+            set_ctrl(reply_ctrl == 1 ? 1 : reply_ctrl == 2 ? A == 0x90 : reply_ctrl == 3 ? !poll : 0);
         }
         #define ANSWER(v) do { ans = (v); respond(ans); answered = true; n_answers++; } while (0)
 
@@ -527,106 +543,126 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             continue;
         }
 
-        // Frames carry the target device ID in bits 31:27 (0 = everyone).
-        // Answer only our own: after an identity change the BIOS then sees
-        // the old device go quiet, drops it, and enumerates the new one.
-        {
-            uint8_t to = word >> 27;
-            if (to != 0 && (!branded || to != id)) {
+        // Which of our devices the frame is for: a branded one by ID, or
+        // (broadcast) the next one still to be enumerated.
+        pfdev_t *d = NULL;
+        if (to) {
+            for (int k = 0; k < 2; k++)
+                if (dev[k].on && dev[k].branded && dev[k].id == to) d = &dev[k];
+            if (!d) {
                 if (verbose) log_frame(LOGK_FRAME, 1, word, bit32, false, 0);
                 continue;
             }
+        } else {
+            for (int k = 1; k >= 0; k--)
+                if (dev[k].on && !dev[k].branded) d = &dev[k];
         }
 
-        // ---- enumeration (as joypad-os nuon_device.c) ----
-        if (A == 0xB1 && S == 0 && C == 0) {                        // RESET
-            id = 0; alive = tagged = branded = false; state = 0; channel = 0;
-            have_mode = have_sw1 = false;
+        // ---- broadcast: enumeration and status polls ----
+        if (A == 0xB1 && S == 0 && C == 0 && !to) {                 // RESET
+            pfdev_setup(dev, identity);
         }
-        else if (A == 0x80) {                                       // ALIVE
-            if (alive) ANSWER((uint32_t)(id & 0x7F) << 1);
-            else { ANSWER(alive_values[alive_index]); alive = true; }
+        else if (A == 0x80 && !to) {                                // ALIVE
+            uint32_t m = d ? alive_values[alive_index] : 0;         // someone new
+            for (int k = 0; k < 2; k++)
+                if (dev[k].on && dev[k].branded) m |= 1u << dev[k].id;
+            ANSWER(m);
         }
-        else if (A == 0x88 && S == 0x04 && C == 0x40) {             // ERROR
+        else if (A == 0x88 && S == 0x04 && C == 0x40 && !to) {      // ERROR
             if (error_polls > 0) { error_polls--; ANSWER(error_mask); }
             else ANSWER(0);
         }
-        else if (A == 0x90 && !branded) {                           // MAGIC
-            ANSWER(magic_answer());
+        else if (A == 0x90 && !to) {                                // MAGIC
+            if (d) ANSWER(magic_answer());
         }
-        else if (A == 0x94) {                                       // PROBE
-            uint32_t w = ((uint32_t)(NUONLINK_DEFCFG & 1) << 31) |
-                         ((uint32_t)(NUONLINK_VERSION & 0x7F) << 24) |
-                         ((uint32_t)NUONLINK_TYPE << 16) | ((uint32_t)NUONLINK_MFG << 8) |
-                         ((uint32_t)(tagged ? 1 : 0) << 7) | ((uint32_t)(branded ? 1 : 0) << 6) |
-                         ((uint32_t)(id & 0x1F) << 1);
-            ANSWER(w | eparity(w));
+        else if (A == 0x94 && !to) {                                // PROBE
+            if (d) {
+                uint32_t w = ((uint32_t)(NUONLINK_DEFCFG & 1) << 31) |
+                             ((uint32_t)(NUONLINK_VERSION & 0x7F) << 24) |
+                             ((uint32_t)NUONLINK_TYPE << 16) | ((uint32_t)NUONLINK_MFG << 8);
+                ANSWER(w | eparity(w));
+            }
         }
-        else if (A == 0x84 && S == 0x04 && C == 0x40) {             // REQUEST (B)
-            // The device's bit asks the BIOS to read ADD_REQUEST (0x27): for a
-            // finished A/D conversion (after a CHANNEL write the BIOS waits
-            // for it) or a UART interrupt.
-            ANSWER((branded && id && (atod_done || uart_int_pending())) ? (1u << id) : 0);
+        else if (A == 0xB4 && S == 0x00 && !to) {                   // BRAND
+            if (d) { d->id = C; d->branded = true; }
         }
+        else if (A == 0x84 && S == 0x04 && C == 0x40 && !to) {      // REQUEST (B)
+            // A device's bit asks the BIOS to read its ADD_REQUEST (0x27):
+            // for a finished A/D conversion (after a CHANNEL write the BIOS
+            // waits for it) or a UART interrupt.
+            uint32_t m = 0;
+            for (int k = 0; k < 2; k++)
+                if (dev[k].on && dev[k].branded &&
+                    (dev[k].atod_done || (dev[k].serial && uart_int_pending())))
+                    m |= 1u << dev[k].id;
+            ANSWER(m);
+        }
+        else if (!d) {
+            handled = false;
+        }
+        // ---- one device ----
         else if (A == 0x99 && S == 0x01) {                          // STATE
             if (rd) {
                 uint32_t w = 0xC0028000;
-                if (((state >> 8) & 0xff) == 0x41 && (state & 0xff) == 0x51) w = 0xD102E600;
+                if (((d->state >> 8) & 0xff) == 0x41 && (d->state & 0xff) == 0x51) w = 0xD102E600;
                 ANSWER(w);
             } else {
-                state = (uint16_t)((state << 8) | C8);
+                d->state = (uint16_t)((d->state << 8) | C8);
             }
-        }
-        else if (A == 0xB4 && S == 0x00) {                          // BRAND
-            id = C; branded = true;
         }
         else if (A == 0x34 && S == 0x01) {                          // CHANNEL
-            channel = C;
-            if (channel == 0x01) atod = NUONLINK_ANALOG_MODE;       // latched on write
-            atod_done = true;                                       // converts at once
+            d->channel = C;
+            if (C == 0x01) d->atod = NUONLINK_ANALOG_MODE;          // latched on write
+            d->atod_done = true;                                    // converts at once
         }
         else if (A == 0x35 && S == 0x01 && C == 0) {                // ANALOG
-            if (identity == NUONLINK_ID_GAMEPAD) {
+            uint8_t v;
+            if (d->serial) {
+                v = d->atod;
+                d->mode_read = v; d->have_mode = true;
+            } else {
                 // channel 0/1: device mode (joypad-os value, ID 0x63C0 ->
                 // joystick driver); sticks centred
-                uint8_t v = channel <= 1 ? 0x9D : 0x80;
-                if (channel <= 1) { mode_read = v; have_mode = true; }
-                ANSWER(crc_data_packet(v, 1));
-            } else {
-                mode_read = atod; have_mode = true;
-                ANSWER(crc_data_packet(atod, 1));
+                v = d->channel <= 1 ? 0x9D : 0x80;
+                if (d->channel <= 1) { d->mode_read = v; d->have_mode = true; }
             }
+            ANSWER(crc_data_packet(v, 1));
         }
         else if (A == 0x25 && S == 0x01 && C == 0) {                // ADD_CONFIG
-            ANSWER(crc_data_packet(identity == NUONLINK_ID_GAMEPAD ? 0xC0 : NUONLINK_CONFIG_TTY0, 1));
-            if (have_mode) {
-                uint32_t mode = ((uint32_t)(mode_read - 12) * 11) / 255;
-                uint32_t sw = have_sw1 ? (((sw1_read >> 7) & 1) | (((sw1_read >> 6) & 1) << 1)) : 0;
-                log_frame(LOGK_ID, 0, mode << 12 | sw << 8 | (identity == NUONLINK_ID_GAMEPAD ? 0xC0 : NUONLINK_CONFIG_TTY0), 0, false, 0);
+            uint8_t cfg = d->serial ? NUONLINK_CONFIG_TTY0 : 0xC0;
+            ANSWER(crc_data_packet(cfg, 1));
+            if (d->have_mode) {
+                uint32_t mode = ((uint32_t)(d->mode_read - 12) * 11) / 255;
+                uint32_t sw = d->have_sw1 ? (((d->sw1_read >> 7) & 1) | (((d->sw1_read >> 6) & 1) << 1)) : 0;
+                log_frame(LOGK_ID, d->id, mode << 12 | sw << 8 | cfg, 0, false, 0);
             }
         }
         else if (A == 0x31 && S == 0x01 && C == 0) {                // SW1
-            sw1_read = identity == NUONLINK_ID_GAMEPAD ? 0xC0 : 0x00; have_sw1 = true;
-            ANSWER(crc_data_packet(sw1_read, 1));
+            d->sw1_read = d->serial ? 0x00 : 0xC0; d->have_sw1 = true;
+            ANSWER(crc_data_packet(d->sw1_read, 1));
         }
-        else if (A == 0x30 && S == 0x02 && C == 0) {                // SW0
-            ANSWER(crc_data_packet(identity == NUONLINK_ID_GAMEPAD ? (0x0080 | pad_buttons) : 0x0000, 2));
+        else if (A == 0x30 && S == 0x02 && C == 0) {                // SW0: buttons
+            ANSWER(crc_data_packet(d->serial ? 0x0000 : (0x0080 | pad_buttons), 2));
         }
         else if (A == 0x32 && S == 0x02 && C == 0) {                // QUADX
             ANSWER(crc_data_packet(0, 1));
         }
         else if (A == 0x27 && rd) {                                 // ADD_REQUEST
-            uint8_t r = (channel == 0x01 ? 0xF4 : 0xF6) | (uart_int_pending() ? 0x01 : 0);
+            uint8_t r = (d->channel == 0x01 ? 0xF4 : 0xF6) |
+                        (d->serial && uart_int_pending() ? 0x01 : 0);
             ANSWER(crc_data_packet(r, 1));
-            atod_done = false;
+            d->atod_done = false;
         }
         else if (A == 0x27 && !rd) {
-            req_mask = C8;
+            // request enables: accepted
         }
-        else if (A == 0x26 && rd) {                                 // status
+        else if (!d->serial) {
+            handled = false;
+        }
+        // ---- serial: status and the parallel memory bus to the UART ----
+        else if (A == 0x26 && rd) {
             ANSWER(crc_data_packet(uart_int_pending() ? 0x40 : 0x00, 1));
         }
-        // ---- parallel memory bus to the UART ----
         else if (A == 0x20 && !rd) {
             mem_addr = C8;
         }
@@ -666,7 +702,6 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
 
         if (!handled || verbose || !routine(A, rd))
             log_frame(LOGK_FRAME, handled ? 1 : 0, word, bit32, answered, ans);
-        (void)req_mask;
         #undef ANSWER
     }
 }
