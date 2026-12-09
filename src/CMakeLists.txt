@@ -712,7 +712,7 @@ target_include_directories(joypad_nuonlink PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native/device/nuon
 )
 target_link_libraries(joypad_nuonlink PRIVATE
-    pico_stdlib pico_multicore hardware_pio pico_rand pico_bit_ops
+    pico_stdlib pico_multicore hardware_pio hardware_dma pico_rand pico_bit_ops
     tinyusb_device tinyusb_board pico_unique_id
 )
 joypad_target_common(joypad_nuonlink)

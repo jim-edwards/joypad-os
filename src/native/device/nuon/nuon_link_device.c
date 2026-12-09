@@ -26,6 +26,8 @@
 #include "nuon_link_device.h"
 #include <stdio.h>
 #include <string.h>
+#include "hardware/dma.h"
+#include "hardware/clocks.h"
 
 static PIO pio;
 static uint sm_read, sm_send;
@@ -120,6 +122,66 @@ uint16_t nuonlink_link_in_free(void) { return link_in_free(); }
 bool nuonlink_log_read(nuonlink_log_t *out) { return logq_pop(out); }
 
 static volatile bool verbose;
+static volatile bool reset_request;
+
+// ============================================================================
+// Logic capture: a PIO1 state machine samples GP2 (bit 0, DATA) and GP3
+// (bit 1, CLOCK) every CAP_DIV system clocks into cap_buf by DMA. Armed, it
+// starts when a frame with A == cap_trigger arrives (before the answer).
+// ============================================================================
+
+#define CAP_WORDS 8192
+#define CAP_DIV   8
+static uint32_t cap_buf[CAP_WORDS];
+static PIO cap_pio;
+static uint cap_sm;
+static int cap_dma = -1;
+static volatile int cap_state;          // 0 idle, 1 armed, 2 running or done
+static volatile uint8_t cap_trigger = 0x90;
+static uint16_t cap_insn[1];
+static const struct pio_program cap_program = { .instructions = cap_insn, .length = 1, .origin = -1 };
+
+static void cap_setup(void)
+{
+    cap_pio = pio1;
+    cap_insn[0] = (uint16_t)pio_encode_in(pio_pins, 2);
+    uint off = pio_add_program(cap_pio, &cap_program);
+    cap_sm = pio_claim_unused_sm(cap_pio, true);
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, off, off);
+    sm_config_set_in_pins(&c, DATAIO_PIN);
+    sm_config_set_in_shift(&c, true, true, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv_int_frac(&c, CAP_DIV, 0);
+    pio_sm_init(cap_pio, cap_sm, off, &c);
+    cap_dma = dma_claim_unused_channel(true);
+    cap_state = 1;                      // catch the first MAGIC after boot
+}
+
+static void __no_inline_not_in_flash_func(cap_start)(void)
+{
+    pio_sm_set_enabled(cap_pio, cap_sm, false);
+    pio_sm_clear_fifos(cap_pio, cap_sm);
+    pio_sm_restart(cap_pio, cap_sm);
+    dma_channel_config d = dma_channel_get_default_config(cap_dma);
+    channel_config_set_read_increment(&d, false);
+    channel_config_set_write_increment(&d, true);
+    channel_config_set_dreq(&d, pio_get_dreq(cap_pio, cap_sm, false));
+    dma_channel_configure(cap_dma, &d, cap_buf, &cap_pio->rxf[cap_sm], CAP_WORDS, true);
+    pio_sm_set_enabled(cap_pio, cap_sm, true);
+    cap_state = 2;
+}
+
+void nuonlink_capture_arm(uint8_t a) { cap_trigger = a; cap_state = 1; }
+void nuonlink_capture_now(void) { cap_start(); }
+bool nuonlink_capture_done(void) { return cap_state == 2 && !dma_channel_is_busy(cap_dma); }
+const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
+{
+    *words = CAP_WORDS;
+    *sample_hz = clock_get_hz(clk_sys) / CAP_DIV;
+    return cap_buf;
+}
+void nuonlink_reset_state(void) { reset_request = true; }
 static volatile int identity = NUONLINK_ID_TTY0;
 static volatile uint32_t n_frames, n_answers, n_logged;
 static uint8_t log_dropped;
@@ -233,6 +295,7 @@ void nuonlink_init(void)
     polyface_send_program_init(pio, sm_send, off_send, DATAIO_PIN);
     for (int i = 0; i < 4; i++)
         if (!pio_sm_is_claimed(pio, i)) pio_sm_claim(pio, i);
+    cap_setup();
     printf("[nuonlink] data=GPIO%d clk=GPIO%d, identity 0x3041 (tty0)\n", DATAIO_PIN, CLKIN_PIN);
 }
 
@@ -297,6 +360,13 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         }
         uint32_t now = time_us_32();
         uint32_t word = (uint32_t)packet;
+        if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
+            cap_start();
+        if (reset_request) {
+            id = 0; alive = tagged = branded = false; state = 0; channel = 0;
+            have_mode = have_sw1 = false; bw_words = 0;
+            reset_request = false;
+        }
         uint8_t bit32 = (uint8_t)((packet >> 32) & 1);
         n_frames++;
 

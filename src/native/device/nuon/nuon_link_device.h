@@ -94,6 +94,14 @@ void nuonlink_set_verbose(bool on);
 void nuonlink_set_identity(int mode);
 void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged);
 
+// Logic capture of GP2/GP3 (bit 0 data, bit 1 clock, 2 bits per sample,
+// first sample in the low bits of each word)
+void nuonlink_capture_arm(uint8_t a);   // start on the next frame with this A
+void nuonlink_capture_now(void);
+bool nuonlink_capture_done(void);
+const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
+void nuonlink_reset_state(void);        // forget ALIVE/BRAND state: re-enumerate
+
 void nuonlink_init(void);
 void __not_in_flash_func(nuonlink_core1_task)(void);
 

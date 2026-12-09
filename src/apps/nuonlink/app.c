@@ -48,6 +48,7 @@ void app_init(void)
 
 static bool verbose;
 static int identity;
+static int dump_pos = -1;               // capture dump in progress: next word
 
 static void log_puts(const char *s)
 {
@@ -158,8 +159,25 @@ static void console_command(char c)
         sleep_ms(50);
         reset_usb_boot(0, 0);
         break;
+    case 'a':
+        nuonlink_capture_arm(0x90);
+        log_puts("capture armed: next MAGIC (A=90)\r\n");
+        break;
+    case 'c':
+        nuonlink_capture_now();
+        log_puts("capturing now\r\n");
+        break;
+    case 'g':
+        if (!nuonlink_capture_done()) { log_puts("no finished capture\r\n"); break; }
+        dump_pos = 0;
+        break;
+    case 'r':
+        nuonlink_reset_state();
+        log_puts("device state reset: the BIOS will enumerate it again\r\n");
+        break;
     case 'h': case '?':
-        log_puts("nuonlink: p pin check, v verbose, i identity, s counters, B bootloader\r\n");
+        log_puts("nuonlink: p pin check, v verbose, i identity, s counters, r re-enumerate,\r\n"
+                 "  a arm capture on MAGIC, c capture now, g dump capture, B bootloader\r\n");
         break;
     default:
         break;
@@ -198,6 +216,33 @@ void app_task(void)
             nuonlink_link_in_write(partial);
             partial_n = 0;
         }
+    }
+
+    // capture dump: header, 8 words per line, END
+    if (dump_pos >= 0) {
+        int words;
+        uint32_t hz;
+        const uint32_t *buf = nuonlink_capture_buf(&words, &hz);
+        char line[100];
+        if (dump_pos == 0 && tud_cdc_n_write_available(CDC_LOG) >= 64) {
+            snprintf(line, sizeof line, "CAPTURE %lu Hz %d words\r\n", (unsigned long)hz, words);
+            log_puts(line);
+        }
+        while (dump_pos < words && tud_cdc_n_write_available(CDC_LOG) >= 96) {
+            snprintf(line, sizeof line, "%08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\r\n",
+                     (unsigned long)buf[dump_pos], (unsigned long)buf[dump_pos + 1],
+                     (unsigned long)buf[dump_pos + 2], (unsigned long)buf[dump_pos + 3],
+                     (unsigned long)buf[dump_pos + 4], (unsigned long)buf[dump_pos + 5],
+                     (unsigned long)buf[dump_pos + 6], (unsigned long)buf[dump_pos + 7]);
+            log_puts(line);
+            dump_pos += 8;
+        }
+        if (dump_pos >= words && tud_cdc_n_write_available(CDC_LOG) >= 8) {
+            log_puts("END\r\n");
+            dump_pos = -1;
+        }
+        tud_cdc_n_write_flush(CDC_LOG);
+        return;
     }
 
     // log
