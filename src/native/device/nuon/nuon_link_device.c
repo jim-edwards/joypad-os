@@ -29,6 +29,7 @@
 #include "hardware/dma.h"
 #include "hardware/clocks.h"
 
+static volatile bool reset_request;
 extern uint32_t __rev(uint32_t);   // bit reverse (CMSIS name, as nuon_device.c)
 
 static PIO pio;
@@ -163,7 +164,6 @@ uint16_t nuonlink_link_in_free(void) { return link_in_free(); }
 bool nuonlink_log_read(nuonlink_log_t *out) { return logq_pop(out); }
 
 static volatile bool verbose;
-static volatile bool reset_request;
 
 // ============================================================================
 // Logic capture: a PIO1 state machine samples GP2 (bit 0, DATA) and GP3
@@ -258,7 +258,9 @@ static volatile uint32_t n_frames, n_answers, n_logged;
 static uint8_t log_dropped;
 
 void nuonlink_set_verbose(bool on) { verbose = on; }
-void nuonlink_set_identity(int mode) { identity = mode; }
+static volatile uint16_t pad_buttons;
+void nuonlink_set_buttons(uint16_t buttons) { pad_buttons = buttons; }
+void nuonlink_set_identity(int mode) { identity = mode; reset_request = true; }
 void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged)
 {
     *frames = n_frames; *answers = n_answers; *logged = n_logged;
@@ -554,23 +556,31 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             atod_done = true;                                       // converts at once
         }
         else if (A == 0x35 && S == 0x01 && C == 0) {                // ANALOG
-            mode_read = atod; have_mode = true;
-            ANSWER(crc_data_packet(atod, 1));
+            if (identity == NUONLINK_ID_GAMEPAD) {
+                // channel 0/1: device mode (joypad-os value, ID 0x63C0 ->
+                // joystick driver); sticks centred
+                uint8_t v = channel <= 1 ? 0x9D : 0x80;
+                if (channel <= 1) { mode_read = v; have_mode = true; }
+                ANSWER(crc_data_packet(v, 1));
+            } else {
+                mode_read = atod; have_mode = true;
+                ANSWER(crc_data_packet(atod, 1));
+            }
         }
         else if (A == 0x25 && S == 0x01 && C == 0) {                // ADD_CONFIG
-            ANSWER(crc_data_packet(NUONLINK_CONFIG_TTY0, 1));
+            ANSWER(crc_data_packet(identity == NUONLINK_ID_GAMEPAD ? 0xC0 : NUONLINK_CONFIG_TTY0, 1));
             if (have_mode) {
                 uint32_t mode = ((uint32_t)(mode_read - 12) * 11) / 255;
                 uint32_t sw = have_sw1 ? (((sw1_read >> 7) & 1) | (((sw1_read >> 6) & 1) << 1)) : 0;
-                log_frame(LOGK_ID, 0, mode << 12 | sw << 8 | NUONLINK_CONFIG_TTY0, 0, false, 0);
+                log_frame(LOGK_ID, 0, mode << 12 | sw << 8 | (identity == NUONLINK_ID_GAMEPAD ? 0xC0 : NUONLINK_CONFIG_TTY0), 0, false, 0);
             }
         }
         else if (A == 0x31 && S == 0x01 && C == 0) {                // SW1
-            sw1_read = 0; have_sw1 = true;
-            ANSWER(crc_data_packet(0x00, 1));
+            sw1_read = identity == NUONLINK_ID_GAMEPAD ? 0xC0 : 0x00; have_sw1 = true;
+            ANSWER(crc_data_packet(sw1_read, 1));
         }
         else if (A == 0x30 && S == 0x02 && C == 0) {                // SW0
-            ANSWER(crc_data_packet(0x0000, 2));
+            ANSWER(crc_data_packet(identity == NUONLINK_ID_GAMEPAD ? (0x0080 | pad_buttons) : 0x0000, 2));
         }
         else if (A == 0x32 && S == 0x02 && C == 0) {                // QUADX
             ANSWER(crc_data_packet(0, 1));

@@ -117,10 +117,19 @@ static void console_command(char c)
         log_puts(verbose ? "verbose on: every frame\r\n" : "verbose off\r\n");
         break;
     case 'i':
-        identity = identity == NUONLINK_ID_TTY0 ? NUONLINK_ID_NONE : NUONLINK_ID_TTY0;
+        identity = identity == NUONLINK_ID_TTY0 ? NUONLINK_ID_GAMEPAD
+                 : identity == NUONLINK_ID_GAMEPAD ? NUONLINK_ID_NONE : NUONLINK_ID_TTY0;
         nuonlink_set_identity(identity);
         log_puts(identity == NUONLINK_ID_TTY0 ? "identity: serial port 0x3041\r\n"
-                                              : "identity: none (raw link only)\r\n");
+                 : identity == NUONLINK_ID_GAMEPAD ? "identity: gamepad (A presses A for 0.3 s)\r\n"
+                                                   : "identity: none (raw link only)\r\n");
+        break;
+    case 'A': case 'X': case 'Y':
+        // gamepad identity: tap A (A), Start (X) or the NUON button (Y)
+        nuonlink_set_buttons(c == 'A' ? 0x4000 : c == 'X' ? 0x2000 : 0x1000);
+        sleep_ms(300);
+        nuonlink_set_buttons(0);
+        log_puts("button tapped\r\n");
         break;
     case 's': {
         uint32_t f, a, l;

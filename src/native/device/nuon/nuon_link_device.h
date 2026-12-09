@@ -54,7 +54,11 @@
 enum {
     NUONLINK_ID_TTY0 = 0,   // answer as the BIOS serial port (default)
     NUONLINK_ID_NONE,       // stay silent to enumeration (raw link only)
+    NUONLINK_ID_GAMEPAD,    // answer as a standard gamepad (buttons from the console)
 };
+
+// Gamepad identity: buttons (NUON bits, e.g. 0x4000 = A) to report
+void nuonlink_set_buttons(uint16_t buttons);
 
 // ---- Channels, called from core 0 ----
 
