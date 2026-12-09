@@ -509,6 +509,17 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             continue;
         }
 
+        // Frames carry the target device ID in bits 31:27 (0 = everyone).
+        // Answer only our own: after an identity change the BIOS then sees
+        // the old device go quiet, drops it, and enumerates the new one.
+        {
+            uint8_t to = word >> 27;
+            if (to != 0 && (!branded || to != id)) {
+                if (verbose) log_frame(LOGK_FRAME, 1, word, bit32, false, 0);
+                continue;
+            }
+        }
+
         // ---- enumeration (as joypad-os nuon_device.c) ----
         if (A == 0xB1 && S == 0 && C == 0) {                        // RESET
             id = 0; alive = tagged = branded = false; state = 0; channel = 0;
