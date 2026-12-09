@@ -444,6 +444,10 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         if (adopt_id >= 0) {
             id = (uint8_t)adopt_id; alive = true; branded = true; tagged = false;
             bw_words = 0; atod_done = false;
+            // the UART as the BIOS left it (N501 init values), ready to send:
+            // the pending THRE interrupt wakes a driver that is waiting
+            uart_lcr = 0x03; uart_dll = 0x0C; uart_dlm = 0; uart_fcr = 0x57;
+            uart_ier = 0x03; uart_mcr = 0xAB; uart_efr = 0xD0; thre_pending = true;
             adopt_id = -1;
         }
         if (reset_request) {
