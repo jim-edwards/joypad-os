@@ -216,7 +216,7 @@ static void __no_inline_not_in_flash_func(cap_start)(void)
 void nuonlink_capture_arm(uint8_t a) { cap_trigger = a; cap_state = 1; }
 void nuonlink_capture_now(void) { cap_start(); }
 // Test: send a frame of all ones now, unprompted, and capture it
-void nuonlink_test_pulse(void) { cap_start(); pio_sm_put(pio, sm_send, 0xFFFFFFFFu); }
+void nuonlink_test_pulse(uint32_t value) { cap_start(); pio_sm_put(pio, sm_send, __rev(value)); }
 bool nuonlink_capture_done(void) { return cap_state == 2 && !dma_channel_is_busy(cap_dma); }
 const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
 {

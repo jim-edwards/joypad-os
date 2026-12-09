@@ -98,7 +98,7 @@ void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged
 // first sample in the low bits of each word)
 void nuonlink_capture_arm(uint8_t a);   // start on the next frame with this A
 void nuonlink_capture_now(void);
-void nuonlink_test_pulse(void);            // send an all-ones frame unprompted, captured
+void nuonlink_test_pulse(uint32_t value);  // send a frame unprompted, captured
 bool nuonlink_capture_done(void);
 const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
 void nuonlink_reset_state(void);
