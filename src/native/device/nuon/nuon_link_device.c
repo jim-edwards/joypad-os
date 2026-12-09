@@ -86,7 +86,7 @@ static volatile int reply_delay = 30;   // clock cycles before answering
 
 // Experiments: what an unbranded device answers to its first ALIVE, and
 // which form of the MAGIC answer is sent.
-static const uint32_t alive_values[] = { 1, 2, 4, 0x80, 0x100, 0x10000, 0x40000000, 0x80000000 };
+static const uint32_t alive_values[] = { 1, 2, 4, 0x80, 0x100, 0x10000, 0x40000000, 0x80000000, 0xAAAAAAAA, 0xFFFFFFFF };
 static volatile int alive_index;
 static volatile int magic_variant;
 static uint32_t rev32(uint32_t v) { return __rev(v); }
@@ -223,6 +223,14 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
     return cap_buf;
 }
 void nuonlink_reset_state(void) { reset_request = true; }
+
+int nuonlink_toggle_drive(void)
+{
+    static int strong = 1;
+    strong ^= 1;
+    gpio_set_drive_strength(DATAIO_PIN, strong ? GPIO_DRIVE_STRENGTH_12MA : GPIO_DRIVE_STRENGTH_4MA);
+    return strong ? 12 : 4;
+}
 
 // Experiment: the control bit of answers (joypad-os always sends 0; the
 // player's own commands carry 1)
