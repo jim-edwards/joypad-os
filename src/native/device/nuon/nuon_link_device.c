@@ -78,10 +78,15 @@ static uint8_t eparity(uint32_t data)
 
 extern uint32_t __rev(uint32_t);
 
+static volatile int reply_delay = 30;   // clock cycles before answering
+void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycles > 200 ? 200 : cycles; }
+int nuonlink_get_reply_delay(void) { return reply_delay; }
+
 // value is the word as the player reads it
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
-    for (int d = 0; d < 30; d++) {
+    int n = reply_delay;
+    for (int d = 0; d < n; d++) {
         while (!gpio_get(CLKIN_PIN)) tight_loop_contents();
         while (gpio_get(CLKIN_PIN)) tight_loop_contents();
     }
@@ -131,7 +136,7 @@ static volatile bool reset_request;
 // ============================================================================
 
 #define CAP_WORDS 8192
-#define CAP_DIV   8
+#define CAP_DIV   2
 static uint32_t cap_buf[CAP_WORDS];
 static PIO cap_pio;
 static uint cap_sm;
@@ -295,6 +300,10 @@ void nuonlink_init(void)
     polyface_send_program_init(pio, sm_send, off_send, DATAIO_PIN);
     for (int i = 0; i < 4; i++)
         if (!pio_sm_is_claimed(pio, i)) pio_sm_claim(pio, i);
+    // The N501 holds DATA low through something stiffer than the default
+    // 4 mA drive could overcome: answers came out as fragments.
+    gpio_set_drive_strength(DATAIO_PIN, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_slew_rate(DATAIO_PIN, GPIO_SLEW_RATE_FAST);
     cap_setup();
     printf("[nuonlink] data=GPIO%d clk=GPIO%d, identity 0x3041 (tty0)\n", DATAIO_PIN, CLKIN_PIN);
 }

@@ -179,13 +179,19 @@ static void console_command(char c)
         if (!nuonlink_capture_done()) { log_puts("no finished capture\r\n"); break; }
         dump_pos = 0;
         break;
+    case '+': case '-':
+        nuonlink_set_reply_delay(nuonlink_get_reply_delay() + (c == '+' ? 1 : -1));
+        snprintf(line, sizeof line, "reply delay %d clock cycles\r\n", nuonlink_get_reply_delay());
+        log_puts(line);
+        break;
     case 'r':
         nuonlink_reset_state();
         log_puts("device state reset: the BIOS will enumerate it again\r\n");
         break;
     case 'h': case '?':
         log_puts("nuonlink: p pin check, v verbose, i identity, s counters, r re-enumerate,\r\n"
-                 "  a/b/n arm capture on MAGIC/B0/ALIVE, c capture now, g dump capture, B bootloader\r\n");
+                 "  a/b/n arm capture on MAGIC/B0/ALIVE, c capture now, g dump capture,\r\n"
+                 "  +/- reply delay, B bootloader\r\n");
         break;
     default:
         break;
