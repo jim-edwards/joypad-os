@@ -163,6 +163,14 @@ static void console_command(char c)
         nuonlink_capture_arm(0x90);
         log_puts("capture armed: next MAGIC (A=90)\r\n");
         break;
+    case 'b':
+        nuonlink_capture_arm(0xB0);
+        log_puts("capture armed: next B0 write (the frame before MAGIC)\r\n");
+        break;
+    case 'n':
+        nuonlink_capture_arm(0x80);
+        log_puts("capture armed: next ALIVE (A=80)\r\n");
+        break;
     case 'c':
         nuonlink_capture_now();
         log_puts("capturing now\r\n");
@@ -177,7 +185,7 @@ static void console_command(char c)
         break;
     case 'h': case '?':
         log_puts("nuonlink: p pin check, v verbose, i identity, s counters, r re-enumerate,\r\n"
-                 "  a arm capture on MAGIC, c capture now, g dump capture, B bootloader\r\n");
+                 "  a/b/n arm capture on MAGIC/B0/ALIVE, c capture now, g dump capture, B bootloader\r\n");
         break;
     default:
         break;
