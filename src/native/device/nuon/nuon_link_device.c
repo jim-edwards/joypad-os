@@ -226,6 +226,10 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
 }
 void nuonlink_reset_state(void) { reset_request = true; }
 static volatile int adopt_id = -1;   // see nuonlink_adopt
+// Experiment: answer ERROR with this mask for the next error_polls polls
+static volatile uint32_t error_mask;
+static volatile int error_polls;
+void nuonlink_report_error(uint32_t mask, int polls) { error_mask = mask; error_polls = polls; }
 
 int nuonlink_toggle_drive(void)
 {
@@ -544,7 +548,8 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             else { ANSWER(alive_values[alive_index]); alive = true; }
         }
         else if (A == 0x88 && S == 0x04 && C == 0x40) {             // ERROR
-            ANSWER(0);
+            if (error_polls > 0) { error_polls--; ANSWER(error_mask); }
+            else ANSWER(0);
         }
         else if (A == 0x90 && !branded) {                           // MAGIC
             ANSWER(magic_answer());

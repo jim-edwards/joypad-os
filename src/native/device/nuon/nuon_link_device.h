@@ -106,6 +106,7 @@ void nuonlink_test_pulse(uint32_t value);  // send a frame unprompted, captured
 bool nuonlink_capture_done(void);
 const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
 void nuonlink_reset_state(void);
+void nuonlink_report_error(uint32_t mask, int polls);  // experiment: answer ERROR with mask
 void nuonlink_adopt(int identity_mode, int dev_id);  // become a device the BIOS already branded
 int nuonlink_toggle_drive(void);            // DATA drive 12 mA <-> 4 mA, returns mA
 int nuonlink_toggle_reply_ctrl(void);       // experiment: control bit of answers

@@ -124,6 +124,11 @@ static void console_command(char c)
                  : identity == NUONLINK_ID_GAMEPAD ? "identity: gamepad (A presses A for 0.3 s)\r\n"
                                                    : "identity: none (raw link only)\r\n");
         break;
+    case 'E': case 'F':
+        // report an error for device 1 (E) or 2 (F) on the next 100 ERROR polls
+        nuonlink_report_error(c == 'E' ? 0x2 : 0x4, 100);
+        log_puts(c == 'E' ? "reporting an error for device 1\r\n" : "reporting an error for device 2\r\n");
+        break;
     case '!': case '@': case '#': case '$':
         // become the serial port the BIOS knows as device 1..4
         identity = NUONLINK_ID_TTY0;
