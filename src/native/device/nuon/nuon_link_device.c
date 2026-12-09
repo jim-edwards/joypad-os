@@ -226,11 +226,21 @@ void nuonlink_reset_state(void) { reset_request = true; }
 
 // Experiment: the control bit of answers (joypad-os always sends 0; the
 // player's own commands carry 1)
-static int reply_ctrl;
+// Modes: 0 all answers 0; 1 all answers 1; 2 MAGIC 1, others 0;
+// 3 all but ALIVE/REQUEST/ERROR 1.
+static volatile int reply_ctrl;
+static int ctrl_now = -1;
+static void __no_inline_not_in_flash_func(set_ctrl)(int v)
+{
+    if (v != ctrl_now) {
+        while (!pio_sm_is_tx_fifo_empty(pio, sm_send)) tight_loop_contents();
+        pio->instr_mem[send_offset + SEND_CTRL_INSN] = (uint16_t)pio_encode_set(pio_pins, v);
+        ctrl_now = v;
+    }
+}
 int nuonlink_toggle_reply_ctrl(void)
 {
-    reply_ctrl ^= 1;
-    pio->instr_mem[send_offset + SEND_CTRL_INSN] = (uint16_t)pio_encode_set(pio_pins, reply_ctrl);
+    reply_ctrl = (reply_ctrl + 1) % 4;
     return reply_ctrl;
 }
 static volatile int identity = NUONLINK_ID_TTY0;
@@ -453,6 +463,11 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         uint32_t ans = 0;
         bool handled = true;
 
+        {
+            uint8_t a = (word >> 17) & 0xFF;
+            bool poll = a == 0x80 || a == 0x84 || a == 0x88;
+            set_ctrl(reply_ctrl == 1 ? 1 : reply_ctrl == 2 ? a == 0x90 : reply_ctrl == 3 ? !poll : 0);
+        }
         #define ANSWER(v) do { ans = (v); respond(ans); answered = true; n_answers++; } while (0)
 
         // The HAL loads the port it is not talking to with this word

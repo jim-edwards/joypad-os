@@ -180,9 +180,23 @@ static void console_command(char c)
         dump_pos = 0;
         break;
     case 'k':
-        snprintf(line, sizeof line, "answer control bit %d\r\n", nuonlink_toggle_reply_ctrl());
+        snprintf(line, sizeof line, "answer control bit mode %d (0 all 0, 1 all 1, 2 MAGIC 1, 3 all but polls 1)\r\n", nuonlink_toggle_reply_ctrl());
         log_puts(line);
         break;
+    case 'u': {
+        // Does anything hold DATA low between frames? Pull it up weakly
+        // (about 50 kOhm) for 100 ms and see how much of the time it is high.
+        uint32_t high = 0, n = 0;
+        gpio_set_pulls(2, true, false);
+        sleep_us(200);
+        absolute_time_t end = make_timeout_time_ms(100);
+        while (!time_reached(end)) { high += gpio_get(2); n++; }
+        gpio_set_pulls(2, false, true);
+        snprintf(line, sizeof line, "DATA with pull-up: high %lu.%lu%% of the time\r\n",
+                 (unsigned long)(high * 100 / n), (unsigned long)(high * 1000 / n % 10));
+        log_puts(line);
+        break;
+    }
     case 'w': case 'm': {
         uint32_t v;
         int k = c == 'w' ? nuonlink_cycle_alive(&v) : nuonlink_cycle_magic(&v);
