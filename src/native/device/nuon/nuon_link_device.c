@@ -413,6 +413,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
     bool alive = false, tagged = false, branded = false;
     uint16_t state = 0;
     uint8_t atod = 0x80;
+    bool atod_done = false;             // a conversion finished, not yet seen
     uint8_t mem_addr = 0;               // UART register selected with A=0x20
     uint8_t req_mask = 0;
     uint8_t mode_read = 0, sw1_read = 0;
@@ -530,7 +531,10 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             ANSWER(w | eparity(w));
         }
         else if (A == 0x84 && S == 0x04 && C == 0x40) {             // REQUEST (B)
-            ANSWER((branded && id && uart_int_pending()) ? (1u << id) : 0);
+            // The device's bit asks the BIOS to read ADD_REQUEST (0x27): for a
+            // finished A/D conversion (after a CHANNEL write the BIOS waits
+            // for it) or a UART interrupt.
+            ANSWER((branded && id && (atod_done || uart_int_pending())) ? (1u << id) : 0);
         }
         else if (A == 0x99 && S == 0x01) {                          // STATE
             if (rd) {
@@ -547,6 +551,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         else if (A == 0x34 && S == 0x01) {                          // CHANNEL
             channel = C;
             if (channel == 0x01) atod = NUONLINK_ANALOG_MODE;       // latched on write
+            atod_done = true;                                       // converts at once
         }
         else if (A == 0x35 && S == 0x01 && C == 0) {                // ANALOG
             mode_read = atod; have_mode = true;
@@ -573,6 +578,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         else if (A == 0x27 && rd) {                                 // ADD_REQUEST
             uint8_t r = (channel == 0x01 ? 0xF4 : 0xF6) | (uart_int_pending() ? 0x01 : 0);
             ANSWER(crc_data_packet(r, 1));
+            atod_done = false;
         }
         else if (A == 0x27 && !rd) {
             req_mask = C8;
