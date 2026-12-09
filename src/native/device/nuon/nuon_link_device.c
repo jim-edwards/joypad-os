@@ -29,6 +29,8 @@
 #include "hardware/dma.h"
 #include "hardware/clocks.h"
 
+extern uint32_t __rev(uint32_t);   // bit reverse (CMSIS name, as nuon_device.c)
+
 static PIO pio;
 static uint sm_read, sm_send;
 
@@ -76,9 +78,40 @@ static uint8_t eparity(uint32_t data)
     return p & 1;
 }
 
-extern uint32_t __rev(uint32_t);
 
 static volatile int reply_delay = 30;   // clock cycles before answering
+
+// Experiments: what an unbranded device answers to its first ALIVE, and
+// which form of the MAGIC answer is sent.
+static const uint32_t alive_values[] = { 1, 2, 4, 0x80, 0x100, 0x10000, 0x40000000, 0x80000000 };
+static volatile int alive_index;
+static volatile int magic_variant;
+static uint32_t rev32(uint32_t v) { return __rev(v); }
+static uint32_t magic_answer(void)
+{
+    switch (magic_variant) {
+    case 1: return NUONLINK_MAGIC ^ 1;
+    case 2: return NUONLINK_MAGIC >> 1;
+    case 3: return NUONLINK_MAGIC << 1;
+    case 4: return rev32(NUONLINK_MAGIC);
+    case 5: return ~NUONLINK_MAGIC;
+    case 6: return NUONLINK_MAGIC >> 2;
+    case 7: return NUONLINK_MAGIC << 2;
+    }
+    return NUONLINK_MAGIC;
+}
+int nuonlink_cycle_alive(uint32_t *v)
+{
+    alive_index = (alive_index + 1) % (int)(sizeof alive_values / sizeof alive_values[0]);
+    *v = alive_values[alive_index];
+    return alive_index;
+}
+int nuonlink_cycle_magic(uint32_t *v)
+{
+    magic_variant = (magic_variant + 1) % 8;
+    *v = magic_answer();
+    return magic_variant;
+}
 void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycles > 200 ? 200 : cycles; }
 int nuonlink_get_reply_delay(void) { return reply_delay; }
 
@@ -446,13 +479,13 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         }
         else if (A == 0x80) {                                       // ALIVE
             if (alive) ANSWER((uint32_t)(id & 0x7F) << 1);
-            else { ANSWER(1); alive = true; }
+            else { ANSWER(alive_values[alive_index]); alive = true; }
         }
         else if (A == 0x88 && S == 0x04 && C == 0x40) {             // ERROR
             ANSWER(0);
         }
         else if (A == 0x90 && !branded) {                           // MAGIC
-            ANSWER(NUONLINK_MAGIC);
+            ANSWER(magic_answer());
         }
         else if (A == 0x94) {                                       // PROBE
             uint32_t w = ((uint32_t)(NUONLINK_DEFCFG & 1) << 31) |

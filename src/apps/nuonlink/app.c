@@ -179,6 +179,14 @@ static void console_command(char c)
         if (!nuonlink_capture_done()) { log_puts("no finished capture\r\n"); break; }
         dump_pos = 0;
         break;
+    case 'w': case 'm': {
+        uint32_t v;
+        int k = c == 'w' ? nuonlink_cycle_alive(&v) : nuonlink_cycle_magic(&v);
+        snprintf(line, sizeof line, "%s answer %d: %08lx\r\n", c == 'w' ? "first ALIVE" : "MAGIC",
+                 k, (unsigned long)v);
+        log_puts(line);
+        break;
+    }
     case '+': case '-':
         nuonlink_set_reply_delay(nuonlink_get_reply_delay() + (c == '+' ? 1 : -1));
         snprintf(line, sizeof line, "reply delay %d clock cycles\r\n", nuonlink_get_reply_delay());

@@ -102,7 +102,9 @@ bool nuonlink_capture_done(void);
 const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
 void nuonlink_reset_state(void);
 void nuonlink_set_reply_delay(int cycles);    // clock cycles before an answer
-int nuonlink_get_reply_delay(void);        // forget ALIVE/BRAND state: re-enumerate
+int nuonlink_get_reply_delay(void);
+int nuonlink_cycle_alive(uint32_t *value);  // experiment: next first-ALIVE answer
+int nuonlink_cycle_magic(uint32_t *value);  // experiment: next MAGIC answer form        // forget ALIVE/BRAND state: re-enumerate
 
 void nuonlink_init(void);
 void __not_in_flash_func(nuonlink_core1_task)(void);
