@@ -207,13 +207,16 @@ void __not_in_flash_func(nuonser_core1_task)(void)
     uint16_t state = 0;
     uint8_t channel = 0;
 
-    // MODE_CONFIG analog value: mode = ((val - 12) * 11) / 255
-    // For mode=7 (CONFIG): need ((val-12)*11)/255 >= 7
-    // val=175: ((175-12)*11)/255 = 1793/255 = 7 ✓
-    #define ATOD_MODE_CONFIG_VALUE 0xAF
-    // Modem/serial uses CONFIG_PARALLEL_MEMORY (0x20) per Polyface V11 spec.
-    // The UART48 sits on the parallel memory bus. BIOS maps /dev/tty0 to this.
-    #define CONFIG_PARALLEL_MEMORY 0x20
+    // The BIOS builds a device ID from three registers and looks it up in its
+    // driver table:  id = mode << 12 | (SW1 bits 7:6) << 8 | CONFIG,
+    // with mode = ((ANALOG - 12) * 11) / 255 read after a CHANNEL=MODE latch.
+    // The two serial drivers (they create /dev/tty0 and /dev/tty1) are
+    // registered for 0x3041 and 0x3042; anything else falls through to the
+    // generic joystick driver. Found in the Samsung N501 BIOS 1.3.52.
+    // val=0x5A: ((90-12)*11)/255 = 858/255 = 3
+    #define ATOD_MODE_CONFIG_VALUE 0x5A
+    // CONFIG low byte of the device ID: 0x41 selects the ST16C650 UART driver.
+    #define CONFIG_PARALLEL_MEMORY 0x41
 
     // ATOD latch — real Polyface latches value on CHANNEL write, not on ANALOG read
     uint8_t atod_latched = 0x80;
@@ -365,8 +368,7 @@ void __not_in_flash_func(nuonser_core1_task)(void)
             polyface_respond(word1, word0);
         }
         else if (dataA == 0x25 && dataS == 0x01 && dataC == 0x00) {
-            // ADD_CONFIG — return CONFIG_PARALLEL_MEMORY (0x20)
-            // This is what real Polyface modem/serial hardware uses
+            // ADD_CONFIG — low byte of the BIOS device ID (0x41 = serial)
             word1 = __rev(crc_data_packet(CONFIG_PARALLEL_MEMORY, 1));
             polyface_respond(word1, word0);
         }
@@ -402,6 +404,12 @@ void __not_in_flash_func(nuonser_core1_task)(void)
             // ADD_A2 — high byte
             mem_addr = (mem_addr & 0x003FFF) | ((dataC & 0x7F) << 14);
         }
+        else if (dataA == 0x26 && type0 == PACKET_TYPE_READ) {
+            // Status: bit 6 = UART interrupt pending. The BIOS driver reads
+            // this before sending; with it clear it sends straight away.
+            word1 = __rev(crc_data_packet(0x00, 1));
+            polyface_respond(word1, word0);
+        }
         else if (dataA == 0x23 && type0 == PACKET_TYPE_WRITE) {
             // ADD_STROBE — accept
         }
@@ -433,21 +441,22 @@ void __not_in_flash_func(nuonser_core1_task)(void)
             debug_log_packet(type0, dataA, uart_reg, dataC);
 
             if (type0 == PACKET_TYPE_WRITE) {
-                // Write to UART register
+                // Immediate writes carry a full byte in bits 8:1
+                uint8_t byte = (packet >> 1) & 0xFF;
                 switch (uart_reg) {
                 case 0x00:  // THR — Transmit data → tx_fifo
-                    ringbuf_push(&tx_fifo, dataC & 0x7F);
+                    ringbuf_push(&tx_fifo, byte);
                     break;
                 case 0x01:  // IER — accept
-                    uart_ier = dataC & 0x7F;
+                    uart_ier = byte;
                     break;
                 case 0x02:  // FCR — accept (FIFO control)
                     break;
                 case 0x03:  // LCR — accept
-                    uart_lcr = dataC & 0x7F;
+                    uart_lcr = byte;
                     break;
                 case 0x04:  // MCR — accept
-                    uart_mcr = dataC & 0x7F;
+                    uart_mcr = byte;
                     break;
                 default:
                     break;
@@ -466,8 +475,8 @@ void __not_in_flash_func(nuonser_core1_task)(void)
                 case 0x01:  // IER
                     val = uart_ier;
                     break;
-                case 0x02:  // IIR — no interrupts pending
-                    val = 0x01;  // Bit 0 = no interrupt pending
+                case 0x02:  // IIR — FIFOs on, no interrupt pending
+                    val = 0xC1;  // the BIOS driver only knows C1/C2/C4/CC
                     break;
                 case 0x03:  // LCR
                     val = uart_lcr;
