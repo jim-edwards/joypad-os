@@ -717,7 +717,7 @@ target_link_libraries(joypad_nuonlink PRIVATE
 )
 joypad_target_common(joypad_nuonlink)
 pico_generate_pio_header(joypad_nuonlink ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_read.pio)
-pico_generate_pio_header(joypad_nuonlink ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_send.pio)
+pico_generate_pio_header(joypad_nuonlink ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/pflink_send.pio)
 
 # --- Nuon ---
 add_executable(joypad_nuon)

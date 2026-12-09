@@ -34,7 +34,7 @@ extern uint32_t __rev(uint32_t);   // bit reverse (CMSIS name, as nuon_device.c)
 static PIO pio;
 static uint sm_read, sm_send;
 static uint send_offset;
-// polyface_send.pio sends the control bit with its 9th instruction
+// pflink_send.pio sends the control bit with its 9th instruction
 #define SEND_CTRL_INSN 8
 
 // ============================================================================
@@ -228,7 +228,7 @@ void nuonlink_reset_state(void) { reset_request = true; }
 
 int nuonlink_toggle_drive(void)
 {
-    static int strong = 1;
+    static int strong = 0;
     strong ^= 1;
     gpio_set_drive_strength(DATAIO_PIN, strong ? GPIO_DRIVE_STRENGTH_12MA : GPIO_DRIVE_STRENGTH_4MA);
     return strong ? 12 : 4;
@@ -244,7 +244,7 @@ static void __no_inline_not_in_flash_func(set_ctrl)(int v)
 {
     if (v != ctrl_now) {
         while (!pio_sm_is_tx_fifo_empty(pio, sm_send)) tight_loop_contents();
-        pio->instr_mem[send_offset + SEND_CTRL_INSN] = (uint16_t)pio_encode_set(pio_pins, v);
+        pio->instr_mem[send_offset + SEND_CTRL_INSN] = (uint16_t)(pio_encode_set(pio_pins, v) | pio_encode_delay(31));
         ctrl_now = v;
     }
 }
@@ -361,16 +361,15 @@ void nuonlink_init(void)
     uint off_read = pio_add_program(pio, &polyface_read_program);
     sm_read = pio_claim_unused_sm(pio, true);
     polyface_read_program_init(pio, sm_read, off_read, DATAIO_PIN);
-    uint off_send = pio_add_program(pio, &polyface_send_program);
+    uint off_send = pio_add_program(pio, &pflink_send_program);
     send_offset = off_send;
     sm_send = pio_claim_unused_sm(pio, true);
-    polyface_send_program_init(pio, sm_send, off_send, DATAIO_PIN);
+    pflink_send_program_init(pio, sm_send, off_send, DATAIO_PIN);
     for (int i = 0; i < 4; i++)
         if (!pio_sm_is_claimed(pio, i)) pio_sm_claim(pio, i);
-    // The N501 holds DATA low through something stiffer than the default
-    // 4 mA drive could overcome: answers came out as fragments.
-    gpio_set_drive_strength(DATAIO_PIN, GPIO_DRIVE_STRENGTH_12MA);
-    gpio_set_slew_rate(DATAIO_PIN, GPIO_SLEW_RATE_FAST);
+    // Gentle edges: on a twisted-pair cable DATA edges couple onto CLOCK
+    gpio_set_drive_strength(DATAIO_PIN, GPIO_DRIVE_STRENGTH_4MA);
+    gpio_set_slew_rate(DATAIO_PIN, GPIO_SLEW_RATE_SLOW);
     cap_setup();
     printf("[nuonlink] data=GPIO%d clk=GPIO%d, identity 0x3041 (tty0)\n", DATAIO_PIN, CLKIN_PIN);
 }

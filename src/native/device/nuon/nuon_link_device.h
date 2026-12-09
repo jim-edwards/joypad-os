@@ -21,7 +21,7 @@
 #include <stdbool.h>
 #include "hardware/pio.h"
 #include "polyface_read.pio.h"
-#include "polyface_send.pio.h"
+#include "pflink_send.pio.h"
 #include "pico/stdlib.h"
 
 #ifndef DATAIO_PIN

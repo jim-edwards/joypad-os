@@ -1,0 +1,56 @@
+;
+; Polyface send for the nuonlink adapter — polyface_send with a hold-off.
+;
+; On a cable where DATA and CLOCK run as a twisted pair (a cut IEEE-1394
+; cable), every DATA edge we make couples a short spike onto CLOCK right
+; after its falling edge. polyface_send takes the spike for the next clock
+; and sends the following bit at once, so answers come out as fragments.
+; Here each change of DATA is followed by 31 PIO cycles (about 250 ns at
+; 125 MHz, a quarter of a 964 kHz clock period) before CLOCK is looked at
+; again.
+;
+; The control bit is instruction 8 (nuon_link_device.c may rewrite it).
+
+.program pflink_send
+
+.wrap_target
+packet:
+    pull  block
+    mov   x, osr
+    set   pindirs, 1
+
+    wait  1 gpio 3
+    wait  0 gpio 3
+    set   pins, 1        [31]   ; start bit = 1
+    wait  1 gpio 3
+    wait  0 gpio 3
+    set   pins, 0        [31]   ; control bit = 0
+
+    mov   osr, x
+    set   x, 4
+data_outer:
+    set   y, 6
+data_inner:
+    wait  1 gpio 3
+    wait  0 gpio 3
+    out   pins, 1        [31]
+    jmp   y--, data_inner
+    jmp   x--, data_outer
+
+    out   PINDIRS, 1            ; pin → input
+.wrap
+
+% c-sdk {
+static inline void pflink_send_program_init(PIO pio, uint sm, uint offset, uint pin) {
+    pio_sm_config c = pflink_send_program_get_default_config(offset);
+    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, false);
+    pio_gpio_init(pio, pin);
+    sm_config_set_out_pins(&c, pin, 1);
+    sm_config_set_set_pins(&c, pin, 1);
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}
