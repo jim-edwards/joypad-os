@@ -225,6 +225,7 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
     return cap_buf;
 }
 void nuonlink_reset_state(void) { reset_request = true; }
+static volatile int adopt_id = -1;   // see nuonlink_adopt
 
 int nuonlink_toggle_drive(void)
 {
@@ -261,6 +262,10 @@ void nuonlink_set_verbose(bool on) { verbose = on; }
 static volatile uint16_t pad_buttons;
 void nuonlink_set_buttons(uint16_t buttons) { pad_buttons = buttons; }
 void nuonlink_set_identity(int mode) { identity = mode; reset_request = true; }
+
+// Take over an ID the BIOS already knows (no enumeration): identity and
+// branded state are set by core 1 at the next frame.
+void nuonlink_adopt(int identity_mode, int dev_id) { identity = identity_mode; adopt_id = dev_id; }
 void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged)
 {
     *frames = n_frames; *answers = n_answers; *logged = n_logged;
@@ -436,6 +441,11 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         uint32_t word = (uint32_t)packet;
         if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
             cap_start();
+        if (adopt_id >= 0) {
+            id = (uint8_t)adopt_id; alive = true; branded = true; tagged = false;
+            bw_words = 0; atod_done = false;
+            adopt_id = -1;
+        }
         if (reset_request) {
             id = 0; alive = tagged = branded = false; state = 0; channel = 0;
             have_mode = have_sw1 = false; bw_words = 0; atod_done = false;

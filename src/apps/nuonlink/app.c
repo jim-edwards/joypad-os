@@ -124,6 +124,12 @@ static void console_command(char c)
                  : identity == NUONLINK_ID_GAMEPAD ? "identity: gamepad (A presses A for 0.3 s)\r\n"
                                                    : "identity: none (raw link only)\r\n");
         break;
+    case '!': case '@': case '#': case '$':
+        // become the serial port the BIOS knows as device 1..4
+        identity = NUONLINK_ID_TTY0;
+        nuonlink_adopt(NUONLINK_ID_TTY0, c == '!' ? 1 : c == '@' ? 2 : c == '#' ? 3 : 4);
+        log_puts("identity: serial port, adopted a known device ID (no enumeration)\r\n");
+        break;
     case 'A': case 'X': case 'Y':
         // gamepad identity: tap A (A), Start (X) or the NUON button (Y)
         nuonlink_set_buttons(c == 'A' ? 0x4000 : c == 'X' ? 0x2000 : 0x1000);
