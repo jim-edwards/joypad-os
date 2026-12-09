@@ -436,7 +436,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             cap_start();
         if (reset_request) {
             id = 0; alive = tagged = branded = false; state = 0; channel = 0;
-            have_mode = have_sw1 = false; bw_words = 0;
+            have_mode = have_sw1 = false; bw_words = 0; atod_done = false;
             reset_request = false;
         }
         uint8_t bit32 = (uint8_t)((packet >> 32) & 1);
