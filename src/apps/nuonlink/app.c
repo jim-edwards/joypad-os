@@ -258,7 +258,7 @@ static void console_command(char c)
         log_puts("device state reset: the BIOS will enumerate it again\r\n");
         break;
     case 'h': case '?':
-        log_puts("nuonlink: p pin check, v verbose, i identity, s counters, r re-enumerate,\r\n"
+        log_puts("nuonlink (send ESC then the key): p pin check, v verbose, i identity, s counters, r re-enumerate,\r\n"
                  "  a/b/n arm capture on MAGIC/B0/ALIVE, c capture now, g dump capture,\r\n"
                  "  +/- reply delay, B bootloader\r\n");
         break;
@@ -329,8 +329,15 @@ void app_task(void)
     }
 
     // log
-    while (tud_cdc_n_available(CDC_LOG))
-        console_command((char)tud_cdc_n_read_char(CDC_LOG));
+    // A command is ESC followed by one character: a terminal that echoes
+    // the log back (as a tty does before it is put in raw mode) must not
+    // be able to trigger commands with the log's own letters.
+    static bool armed;
+    while (tud_cdc_n_available(CDC_LOG)) {
+        char ch = (char)tud_cdc_n_read_char(CDC_LOG);
+        if (ch == 0x1b) armed = true;
+        else if (armed) { console_command(ch); armed = false; }
+    }
     nuonlink_log_t e;
     while (tud_cdc_n_write_available(CDC_LOG) >= 128 && nuonlink_log_read(&e))
         print_entry(&e);
