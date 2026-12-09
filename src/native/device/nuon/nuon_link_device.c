@@ -115,7 +115,7 @@ int nuonlink_cycle_magic(uint32_t *v)
     *v = magic_answer();
     return magic_variant;
 }
-void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycles > 200 ? 200 : cycles; }
+void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycles > 3000 ? 3000 : cycles; }
 int nuonlink_get_reply_delay(void) { return reply_delay; }
 
 // value is the word as the player reads it

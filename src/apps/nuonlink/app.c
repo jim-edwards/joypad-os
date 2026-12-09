@@ -220,8 +220,9 @@ static void console_command(char c)
         log_puts(line);
         break;
     }
-    case '+': case '-':
-        nuonlink_set_reply_delay(nuonlink_get_reply_delay() + (c == '+' ? 1 : -1));
+    case '+': case '-': case ']': case '[':
+        nuonlink_set_reply_delay(nuonlink_get_reply_delay() +
+                                 (c == '+' ? 1 : c == '-' ? -1 : c == ']' ? 10 : -10));
         snprintf(line, sizeof line, "reply delay %d clock cycles\r\n", nuonlink_get_reply_delay());
         log_puts(line);
         break;
