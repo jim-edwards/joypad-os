@@ -163,6 +163,7 @@ APP_usb2nuon_kb2040 := kb2040 nuon usb2nuon_kb2040 USB/BT Nuon
 APP_nuonserial_kb2040 := kb2040 nuonserial nuonserial_kb2040 Nuon CDC-Serial
 APP_nuonlink_kb2040 := kb2040 nuonlink nuonlink_kb2040 Nuon CDC-Link
 APP_nuonlink_pico := pico nuonlink nuonlink_pico Nuon CDC-Link
+APP_nuonlink_rp2040zero := rp2040zero nuonlink nuonlink_rp2040zero Nuon CDC-Link
 APP_usb2loopy_kb2040 := kb2040 loopy usb2loopy_kb2040 USB/BT Loopy
 APP_usb2dc_kb2040 := kb2040 dc usb2dc_kb2040 USB/BT Dreamcast
 APP_usb2dc_rp2040zero := rp2040zero dc_rp2040zero usb2dc_rp2040zero USB/BT Dreamcast
@@ -660,6 +661,10 @@ nuonlink_kb2040:
 .PHONY: nuonlink_pico
 nuonlink_pico:
 	$(call build_app,nuonlink_pico)
+
+.PHONY: nuonlink_rp2040zero
+nuonlink_rp2040zero:
+	$(call build_app,nuonlink_rp2040zero)
 
 .PHONY: usb2n64_kb2040
 usb2n64_kb2040:
