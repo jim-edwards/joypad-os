@@ -129,6 +129,29 @@ static void console_command(char c)
         log_puts(line);
         break;
     }
+    case 'p': {
+        // Wire check: edges and time spent high on GP2 (DATA) and GP3
+        // (CLOCK) over 200 ms. The clock pin should show thousands of edges
+        // while the player polls; DATA idles high with a few dips.
+        uint32_t edges2 = 0, edges3 = 0, high2 = 0, high3 = 0, n = 0;
+        bool l2 = gpio_get(2), l3 = gpio_get(3);
+        absolute_time_t end = make_timeout_time_ms(200);
+        while (!time_reached(end)) {
+            bool v2 = gpio_get(2), v3 = gpio_get(3);
+            edges2 += v2 != l2; edges3 += v3 != l3;
+            high2 += v2; high3 += v3;
+            l2 = v2; l3 = v3; n++;
+        }
+        snprintf(line, sizeof line,
+                 "pins over 200 ms: GP2 %lu edges, high %lu%%; GP3 %lu edges, high %lu%%\r\n",
+                 (unsigned long)edges2, (unsigned long)(high2 * 100 / n),
+                 (unsigned long)edges3, (unsigned long)(high3 * 100 / n));
+        log_puts(line);
+        log_puts(edges3 > 100 ? "GP3 has a clock: wiring looks right\r\n"
+                 : edges2 > 100 ? "the clock is on GP2: swap the GP2 and GP3 wires\r\n"
+                 : "no clock on GP2 or GP3: player off, not polling, or wrong wires\r\n");
+        break;
+    }
     case 'B':
         log_puts("rebooting to the UF2 bootloader\r\n");
         tud_cdc_n_write_flush(CDC_LOG);
@@ -136,7 +159,7 @@ static void console_command(char c)
         reset_usb_boot(0, 0);
         break;
     case 'h': case '?':
-        log_puts("nuonlink: v verbose, i identity, s counters, B bootloader\r\n");
+        log_puts("nuonlink: p pin check, v verbose, i identity, s counters, B bootloader\r\n");
         break;
     default:
         break;
