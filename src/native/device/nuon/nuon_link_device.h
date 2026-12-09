@@ -101,6 +101,7 @@ void nuonlink_capture_now(void);
 bool nuonlink_capture_done(void);
 const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
 void nuonlink_reset_state(void);
+int nuonlink_toggle_reply_ctrl(void);       // experiment: control bit of answers
 void nuonlink_set_reply_delay(int cycles);    // clock cycles before an answer
 int nuonlink_get_reply_delay(void);
 int nuonlink_cycle_alive(uint32_t *value);  // experiment: next first-ALIVE answer

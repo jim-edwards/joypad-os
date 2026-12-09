@@ -33,6 +33,9 @@ extern uint32_t __rev(uint32_t);   // bit reverse (CMSIS name, as nuon_device.c)
 
 static PIO pio;
 static uint sm_read, sm_send;
+static uint send_offset;
+// polyface_send.pio sends the control bit with its 9th instruction
+#define SEND_CTRL_INSN 8
 
 // ============================================================================
 // CRC, parity, response (as in nuon_device.c)
@@ -220,6 +223,16 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
     return cap_buf;
 }
 void nuonlink_reset_state(void) { reset_request = true; }
+
+// Experiment: the control bit of answers (joypad-os always sends 0; the
+// player's own commands carry 1)
+static int reply_ctrl;
+int nuonlink_toggle_reply_ctrl(void)
+{
+    reply_ctrl ^= 1;
+    pio->instr_mem[send_offset + SEND_CTRL_INSN] = (uint16_t)pio_encode_set(pio_pins, reply_ctrl);
+    return reply_ctrl;
+}
 static volatile int identity = NUONLINK_ID_TTY0;
 static volatile uint32_t n_frames, n_answers, n_logged;
 static uint8_t log_dropped;
@@ -329,6 +342,7 @@ void nuonlink_init(void)
     sm_read = pio_claim_unused_sm(pio, true);
     polyface_read_program_init(pio, sm_read, off_read, DATAIO_PIN);
     uint off_send = pio_add_program(pio, &polyface_send_program);
+    send_offset = off_send;
     sm_send = pio_claim_unused_sm(pio, true);
     polyface_send_program_init(pio, sm_send, off_send, DATAIO_PIN);
     for (int i = 0; i < 4; i++)
