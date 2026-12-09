@@ -482,16 +482,21 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         // Data words of a multi-byte write
         if (bw_words > 0) {
             if (now - bw_last <= BURST_GAP_US && !surely_command(word)) {
-                for (int k = 0; k < 4 && bw_bytes > 0; k++, bw_bytes--) {
+                // The HAL's CRC runs over every byte of every data word, the
+                // zero padding after the last data byte included.
+                for (int k = 0; k < 4; k++) {
                     uint8_t b = (uint8_t)(word >> (24 - 8 * k));
                     bw_crc = crc_byte(b, bw_crc);
-                    if (bw_reg == 0x10) uart_write(mem_addr & 7, b);
+                    if (bw_bytes > 0) {
+                        if (bw_reg == 0x10) uart_write(mem_addr & 7, b);
+                        bw_bytes--;
+                    }
                 }
                 bw_index++;
                 bw_last = now;
                 bw_words--;
-                if (bw_bytes == 0) {
-                    // all bytes in: acknowledge with their CRC-16 (the HAL
+                if (bw_words == 0) {
+                    // all words in: acknowledge with their CRC-16 (the HAL
                     // queues these writes expecting two CRC bytes back)
                     respond((uint32_t)bw_crc << 16);
                     bw_words = 0;
@@ -695,7 +700,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                 log_frame(LOGK_UART_W, reg, word, bit32, false, 0);
             } else if (word & 0x100) {
                 bw_bytes = S;
-                bw_words = (S + 2 + 3) / 4;
+                bw_words = (S + 3) / 4;
                 bw_index = 0;
                 bw_crc = 0;
                 bw_reg = A;
