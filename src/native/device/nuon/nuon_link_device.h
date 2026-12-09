@@ -1,0 +1,103 @@
+// nuon_link_device.h - Nuon Polyface link adapter (serial port + raw link + bus log)
+//
+// One Polyface device on a Nuon controller port that offers three channels
+// to a PC over USB:
+//
+//   tty   The BIOS serial port. The device answers enumeration with device
+//         ID 0x3041, so the BIOS loads its ST16C650 UART driver and creates
+//         /dev/tty0. Bytes written to the UART go to the PC and bytes from
+//         the PC are received by the UART.
+//   link  A raw word link for programs that drive the controller port
+//         themselves (debug monitors): LINK_POLL returns the next 32-bit
+//         word from the PC, LINK_PUT sends 16 bits to the PC.
+//   log   Every frame the player sends that is not routine polling, as text,
+//         to learn the parts of the protocol that are still unknown
+//         (multi-byte transfers, the meaning of the 33rd bit).
+
+#ifndef NUON_LINK_DEVICE_H
+#define NUON_LINK_DEVICE_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "hardware/pio.h"
+#include "polyface_read.pio.h"
+#include "polyface_send.pio.h"
+#include "pico/stdlib.h"
+
+#ifndef DATAIO_PIN
+#define DATAIO_PIN        2
+#endif
+#define CLKIN_PIN         DATAIO_PIN + 1
+
+// PROBE identity, the same as consumer Polyface controllers
+#define NUONLINK_DEFCFG   1
+#define NUONLINK_VERSION  11
+#define NUONLINK_TYPE     3
+#define NUONLINK_MFG      0
+#define NUONLINK_MAGIC    0x4A554445  // "JUDE"
+#define NUONLINK_CRC16    0x8005
+
+// BIOS device ID = mode << 12 | (SW1 bits 7:6) << 8 | CONFIG
+// mode = ((ANALOG - 12) * 11) / 255; 0x5A gives mode 3
+#define NUONLINK_ANALOG_MODE   0x5A
+#define NUONLINK_CONFIG_TTY0   0x41   // ST16C650 driver (0x3042 is the other one)
+
+// Raw link commands (A byte of the command word; outside the Polyface set)
+#define LINK_A_POLL   0xE8   // read: next word from the PC, no answer if none
+#define LINK_A_PUT    0xE9   // write: bits 16:1 are 16 bits for the PC
+#define LINK_A_HELLO  0xEA   // read: answers LINK_HELLO_WORD
+#define LINK_HELLO_WORD 0x4E4C4B31  // "NLK1"
+// The nuon-probe resident monitor polls with this whole word
+#define LINK_NPOL_WORD  0x4E504F4C  // "NPOL"
+
+// Identity modes (set from the log console)
+enum {
+    NUONLINK_ID_TTY0 = 0,   // answer as the BIOS serial port (default)
+    NUONLINK_ID_NONE,       // stay silent to enumeration (raw link only)
+};
+
+// ---- Channels, called from core 0 ----
+
+int      nuonlink_tty_out_read(void);          // UART THR bytes, -1 if none
+bool     nuonlink_tty_in_write(uint8_t byte);  // bytes for the UART RBR
+uint16_t nuonlink_tty_in_free(void);
+
+int      nuonlink_link_out_read(void);         // LINK_PUT bytes, -1 if none
+bool     nuonlink_link_in_write(uint32_t word);// words for LINK_POLL
+uint16_t nuonlink_link_in_free(void);
+
+// One logged frame
+typedef struct {
+    uint32_t time_us;
+    uint32_t word;      // the 32-bit word (bits 31:0 of the frame)
+    uint8_t  bit32;     // the 33rd bit
+    uint8_t  kind;      // LOGK_*
+    uint8_t  arg;       // kind-specific (UART register, burst index, ...)
+    uint8_t  answered;  // 1 if the device answered
+    uint32_t answer;    // the answer word, as the player reads it
+} nuonlink_log_t;
+
+enum {
+    LOGK_FRAME = 0,     // a frame not handled elsewhere, or a handled one in verbose mode
+    LOGK_UART_W,        // UART register write: arg = register
+    LOGK_UART_R,        // UART register read: arg = register
+    LOGK_BURST_W,       // data word of a multi-byte write: arg = index
+    LOGK_BURST_R,       // continuation read during a multi-byte read: arg = index
+    LOGK_ID,            // enumeration finished: word = BIOS device ID
+    LOGK_DROP,          // arg > 0: log entries lost; arg 0: a burst got no data words
+};
+
+bool nuonlink_log_read(nuonlink_log_t *out);
+
+// Console settings
+void nuonlink_set_verbose(bool on);
+void nuonlink_set_identity(int mode);
+void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged);
+
+void nuonlink_init(void);
+void __not_in_flash_func(nuonlink_core1_task)(void);
+
+#include "core/output_interface.h"
+extern const OutputInterface nuon_link_output_interface;
+
+#endif // NUON_LINK_DEVICE_H

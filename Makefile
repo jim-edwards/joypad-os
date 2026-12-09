@@ -72,6 +72,7 @@ CONSOLE_ngc := joypad_ngc
 CONSOLE_ngc_rp2040zero := joypad_ngc_rp2040zero
 CONSOLE_nuon := joypad_nuon
 CONSOLE_nuonserial := joypad_nuonserial
+CONSOLE_nuonlink := joypad_nuonlink
 CONSOLE_loopy := joypad_loopy
 CONSOLE_dc := joypad_dc
 CONSOLE_dc_rp2040zero := joypad_dc_rp2040zero
@@ -160,6 +161,8 @@ APP_usb2gc_kb2040 := kb2040 ngc usb2gc_kb2040 USB/BT GameCube
 APP_usb2gc_rp2040zero := rp2040zero ngc_rp2040zero usb2gc_rp2040zero USB/BT GameCube
 APP_usb2nuon_kb2040 := kb2040 nuon usb2nuon_kb2040 USB/BT Nuon
 APP_nuonserial_kb2040 := kb2040 nuonserial nuonserial_kb2040 Nuon CDC-Serial
+APP_nuonlink_kb2040 := kb2040 nuonlink nuonlink_kb2040 Nuon CDC-Link
+APP_nuonlink_pico := pico nuonlink nuonlink_pico Nuon CDC-Link
 APP_usb2loopy_kb2040 := kb2040 loopy usb2loopy_kb2040 USB/BT Loopy
 APP_usb2dc_kb2040 := kb2040 dc usb2dc_kb2040 USB/BT Dreamcast
 APP_usb2dc_rp2040zero := rp2040zero dc_rp2040zero usb2dc_rp2040zero USB/BT Dreamcast
@@ -649,6 +652,14 @@ usb2nuon_kb2040:
 .PHONY: nuonserial_kb2040
 nuonserial_kb2040:
 	$(call build_app,nuonserial_kb2040)
+
+.PHONY: nuonlink_kb2040
+nuonlink_kb2040:
+	$(call build_app,nuonlink_kb2040)
+
+.PHONY: nuonlink_pico
+nuonlink_pico:
+	$(call build_app,nuonlink_pico)
 
 .PHONY: usb2n64_kb2040
 usb2n64_kb2040:

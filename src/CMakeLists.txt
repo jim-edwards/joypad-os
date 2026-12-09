@@ -692,6 +692,33 @@ joypad_target_common(joypad_nuonserial)
 pico_generate_pio_header(joypad_nuonserial ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_read.pio)
 pico_generate_pio_header(joypad_nuonserial ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_send.pio)
 
+# --- Nuon Link Adapter ---
+# Polyface serial port (/dev/tty0 of the BIOS), raw debug link and bus log,
+# bridged to three USB CDC ports.
+add_executable(joypad_nuonlink)
+target_compile_definitions(joypad_nuonlink PRIVATE
+    CONFIG_NUONLINK=1
+    CONFIG_NO_NEOPIXEL=1
+    CONFIG_NO_FLASH_LOCKOUT=1
+    DISABLE_USB_HOST=1
+)
+target_sources(joypad_nuonlink PUBLIC ${CORE_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/native/device/nuon/nuon_link_device.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/nuonlink/app.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/nuonlink/usb_descriptors.c
+)
+target_include_directories(joypad_nuonlink PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/nuonlink
+    ${CMAKE_CURRENT_SOURCE_DIR}/native/device/nuon
+)
+target_link_libraries(joypad_nuonlink PRIVATE
+    pico_stdlib pico_multicore hardware_pio pico_rand pico_bit_ops
+    tinyusb_device tinyusb_board pico_unique_id
+)
+joypad_target_common(joypad_nuonlink)
+pico_generate_pio_header(joypad_nuonlink ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_read.pio)
+pico_generate_pio_header(joypad_nuonlink ${CMAKE_CURRENT_LIST_DIR}/native/device/nuon/polyface_send.pio)
+
 # --- Nuon ---
 add_executable(joypad_nuon)
 target_compile_definitions(joypad_nuon PRIVATE CONFIG_NUON=1 CONFIG_NO_NEOPIXEL=1)
