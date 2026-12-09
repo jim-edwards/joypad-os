@@ -183,6 +183,10 @@ static void console_command(char c)
         snprintf(line, sizeof line, "answer control bit mode %d (0 all 0, 1 all 1, 2 MAGIC 1, 3 all but polls 1)\r\n", nuonlink_toggle_reply_ctrl());
         log_puts(line);
         break;
+    case 'T':
+        nuonlink_test_pulse();
+        log_puts("sent an all-ones frame (captured; g to dump)\r\n");
+        break;
     case 'S':
         snprintf(line, sizeof line, "DATA drive %d mA\r\n", nuonlink_toggle_drive());
         log_puts(line);
