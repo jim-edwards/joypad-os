@@ -95,6 +95,7 @@ These apps read one retro controller and output to a different console.
 | `usb2uart` | USB to UART serial bridge (for ESP32 BT modules) | KB2040 | `make usb2uart_kb2040` |
 | `usb2ble` | USB to BLE peripheral output | KB2040 | `make usb2ble_kb2040` |
 | `nuonserial` | Nuon serial debug tool | KB2040 | `make nuonserial_kb2040` |
+| `nuonlink` | Nuon link for loading and debugging programs on the player | RP2040-Zero, Pico, KB2040 | `make nuonlink_rp2040zero` |
 | `controller` | Custom GPIO controller (Fisher Price, Alpakka, etc.) | Various | `make controller_<board>` |
 | `universal` | Custom GPIO controller with BLE+USB output | Pico W/ESP32-S3/nRF52840 | `make universal_<board>` |
 | `universal_rp2040_abb` | ABB GPIO + USB host controller | RP2040 ABB | `make universal_rp2040_abb` |

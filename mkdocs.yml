@@ -119,6 +119,7 @@ nav:
       - lodgenet2gc: apps/lodgenet2gc.md
     - Utility:
       - usb2uart: apps/usb2uart.md
+      - nuonlink (Nuon debugging): apps/nuonlink.md
       - Custom Controllers: apps/controllers.md
   - Hardware:
     - Supported Boards: hardware/boards.md
