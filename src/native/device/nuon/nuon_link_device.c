@@ -123,7 +123,7 @@ int nuonlink_get_reply_delay(void) { return reply_delay; }
 // When the last answer went out: the reader also hears our own answer on
 // DATA, as one or two garbage frames, which must not be taken for commands
 static volatile uint32_t answer_us;
-#define SELF_WINDOW_US 90   // they end within ~50 us; the next command comes after ~170 us
+#define SELF_WINDOW_US 50   // they end 25-40 us after it; the player's next command 60 us or more
 
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
