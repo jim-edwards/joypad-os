@@ -68,6 +68,10 @@ static void print_entry(const nuonlink_log_t *e)
     char line[128];
     uint32_t w = e->word;
     switch (e->kind) {
+    case LOGK_RESET:
+        snprintf(line, sizeof line, "%10lu RESET  the bus clock stopped (player off): device state cleared\r\n",
+                 (unsigned long)e->time_us);
+        break;
     case LOGK_ID:
         snprintf(line, sizeof line, "%10lu ID     0x%04lx (%s)\r\n", (unsigned long)e->time_us,
                  (unsigned long)w, w == 0x3041 ? "BIOS serial driver, /dev/tty0" : "not a serial driver");

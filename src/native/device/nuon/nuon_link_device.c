@@ -127,6 +127,7 @@ int nuonlink_get_reply_delay(void) { return reply_delay; }
 // command. When the answer is out, the reader is restarted and its FIFO
 // emptied, so nothing it heard while we drove DATA is taken for a command.
 #define ANSWER_TIMEOUT_US 200   // an answer takes about 40 us
+#define PLAYER_OFF_US 200000    // no bus clock for this long: the player is off
 
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
@@ -473,16 +474,46 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
     uint32_t bw_last = 0;
     uint16_t bw_crc = 0;
 
+    // The player clocks the bus all the time it is on. When the clock has
+    // stopped (the player was switched off), everything the BIOS knew about
+    // our devices is gone: start again from scratch with the next frame, or
+    // the stale state wedges the BIOS's next enumeration.
+    bool clk_level = gpio_get(CLKIN_PIN);
+    uint32_t clk_seen = time_us_32();
+    bool player_off = false;
+
     while (1) {
         uint64_t packet = 0;
         for (int i = 0; i < 2; i++) {
-            while (pio_sm_is_rx_fifo_empty(pio, sm_read)) tight_loop_contents();
+            while (pio_sm_is_rx_fifo_empty(pio, sm_read)) {
+                bool l = gpio_get(CLKIN_PIN);
+                if (l != clk_level) {
+                    clk_level = l;
+                    clk_seen = time_us_32();
+                } else if (!player_off && time_us_32() - clk_seen > PLAYER_OFF_US) {
+                    player_off = true;
+                }
+            }
             packet = (packet << 32) | pio_sm_get(pio, sm_read);
         }
         uint32_t now = time_us_32();
         uint32_t word = (uint32_t)packet;
         if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
             cap_start();
+        if (player_off) {
+            uint8_t b;
+            player_off = false;
+            reset_request = true;
+            adopt_id = -1;
+            adopt_pad_id = -1;
+            mem_addr = 0;
+            hl_block_n = 0;
+            hl_write_seq = -1;
+            hl_commit_seq = 0xFF;
+            while (hl_in_pop(&b))
+                ;
+            log_frame(LOGK_RESET, 0, 0, 0, false, 0);
+        }
         if (reset_request) {
             pfdev_setup(dev, identity);
             bw_words = 0;

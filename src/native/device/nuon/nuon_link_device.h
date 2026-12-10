@@ -102,6 +102,7 @@ enum {
     LOGK_BURST_R,       // continuation read during a multi-byte read: arg = index
     LOGK_ID,            // enumeration finished: word = BIOS device ID
     LOGK_DROP,          // arg > 0: log entries lost; arg 0: a burst got no data words
+    LOGK_RESET,         // the bus clock stopped (player off): device state reset
 };
 
 bool nuonlink_log_read(nuonlink_log_t *out);
