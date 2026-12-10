@@ -51,12 +51,15 @@
 #define LINK_NPOL_WORD  0x4E504F4C  // "NPOL"
 
 // HAL link (A byte, serial device): for programs that call the BIOS HAL's
-// read and write routines themselves, which are not tied to video fields
-#define HL_A_AVAIL  0x40   // read, 1 byte: how many bytes the PC has sent (max 255)
-#define HL_A_READ   0x41   // read, 2 bytes: the next two of them (0 when short)
-#define HL_A_WRITE  0x42   // write, 1 byte or a multi-byte write: bytes for the PC
+// read and write routines themselves, which are not tied to video fields.
+// The HAL does not retry a transfer whose CRC fails, so every operation can
+// be repeated safely:
+#define HL_A_STATUS 0x40   // read, 2 bytes: bytes from the PC waiting (max 255), last commit sequence
+#define HL_A_COMMIT 0x43   // immediate write: C = sequence << 5 | pairs; consumes 2 * pairs bytes, once per sequence
+#define HL_A_WRITE  0x42   // multi-byte write: a sequence byte, then bytes for the PC; a repeated sequence is dropped (0 always passes: a new start)
+#define HL_A_PEEK   0x50   // 0x50..0x5F: read, 2 bytes at offset 2 * (A - 0x50), not consumed
 
-// Identity modes (set from the log console)
+// Identity modes (set from the log console)// Identity modes (set from the log console)
 enum {
     NUONLINK_ID_TTY0 = 0,   // answer as the BIOS serial port (default)
     NUONLINK_ID_NONE,       // stay silent to enumeration (raw link only)

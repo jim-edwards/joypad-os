@@ -163,6 +163,8 @@ int nuonlink_link_out_read(void) { uint8_t b; return link_out_pop(&b) ? b : -1; 
 bool nuonlink_link_in_write(uint32_t w) { return link_in_push(w); }
 uint16_t nuonlink_link_in_free(void) { return link_in_free(); }
 bool nuonlink_hl_in_write(uint8_t b) { return hl_in_push(b); }
+// The byte off places after the next one to read (core 1, the consumer)
+static inline uint8_t hl_in_peek(uint16_t off) { return hl_in_buf[(hl_in_tail + off) % 4096]; }
 uint16_t nuonlink_hl_in_free(void) { return hl_in_free(); }
 bool nuonlink_log_read(nuonlink_log_t *out) { return logq_pop(out); }
 
@@ -401,8 +403,8 @@ static bool routine(uint8_t a, bool read)
     // Only the status polls the BIOS sends every 5 ms once a device is up;
     // everything else is wanted while enumeration is being worked out.
     (void)read;
-    return a == 0x84 || a == 0x88 || a == LINK_A_POLL ||
-           a == HL_A_AVAIL || a == HL_A_READ || a == HL_A_WRITE;
+    return a == 0x84 || a == 0x88 || a == LINK_A_POLL || a == HL_A_STATUS ||
+           a == HL_A_COMMIT || a == HL_A_WRITE || (a & 0xF0) == HL_A_PEEK;
 }
 
 // ============================================================================
@@ -442,6 +444,10 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
 
     // multi-byte write in progress
     int bw_words = 0, bw_index = 0, bw_bytes = 0;
+    uint8_t hl_block[128];          // a HAL link write, until its last word
+    int hl_block_n = 0;
+    int hl_write_seq = -1;          // sequence byte of the last write passed on
+    uint8_t hl_commit_seq = 0xFF;   // sequence of the last commit carried out
     uint8_t bw_reg = 0;
     uint32_t bw_last = 0;
     uint16_t bw_crc = 0;
@@ -490,7 +496,8 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                     bw_crc = crc_byte(b, bw_crc);
                     if (bw_bytes > 0) {
                         if (bw_reg == 0x10) uart_write(mem_addr & 7, b);
-                        else if (bw_reg == HL_A_WRITE) link_out_push(b);
+                        else if (bw_reg == HL_A_WRITE && hl_block_n < sizeof hl_block)
+                            hl_block[hl_block_n++] = b;
                         bw_bytes--;
                     }
                 }
@@ -503,6 +510,12 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                     // queues these writes expecting two CRC bytes back)
                     respond((uint32_t)bw_crc << 16);
                     bw_words = 0;
+                    // HAL link: pass the bytes on once per sequence byte
+                    if (bw_reg == HL_A_WRITE && hl_block_n > 0 && (hl_block[0] == 0 || hl_block[0] != hl_write_seq)) {
+                        hl_write_seq = hl_block[0];
+                        for (int k = 1; k < hl_block_n; k++)
+                            link_out_push(hl_block[k]);
+                    }
                     if (!quiet)
                         log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, true, (uint32_t)bw_crc << 16);
                 } else if (!quiet) {
@@ -680,26 +693,34 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         }
         // ---- serial: the HAL link, for programs that call the HAL's
         // read and write themselves (bytes to and from the debug link port)
-        else if (A == HL_A_AVAIL && rd) {
+        else if (A == HL_A_STATUS && rd) {
             uint16_t n = hl_in_count();
-            ANSWER(crc_data_packet(n > 255 ? 255 : n, 1));
+            ANSWER(crc_data_packet((uint32_t)(n > 255 ? 255 : n) << 8 | hl_commit_seq, 2));
         }
-        else if (A == HL_A_READ && rd) {
-            uint8_t b0 = 0, b1 = 0;
-            hl_in_pop(&b0);
-            hl_in_pop(&b1);
+        else if ((A & 0xF0) == HL_A_PEEK && rd) {
+            uint16_t off = (uint16_t)(2 * (A - HL_A_PEEK)), n = hl_in_count();
+            uint8_t b0 = off < n ? hl_in_peek(off) : 0;
+            uint8_t b1 = off + 1 < n ? hl_in_peek(off + 1) : 0;
             ANSWER(crc_data_packet((uint32_t)b0 << 8 | b1, 2));
         }
-        else if (A == HL_A_WRITE && !rd && imm) {
-            link_out_push(C8);
+        else if (A == HL_A_COMMIT && !rd && imm) {
+            uint8_t seq = C8 >> 5;
+            if (seq != hl_commit_seq) {
+                hl_commit_seq = seq;
+                for (int k = 2 * (C8 & 31); k > 0; k--) {
+                    uint8_t b;
+                    if (!hl_in_pop(&b)) break;
+                }
+            }
         }
-        else if (A == HL_A_WRITE && !rd && (word & 0x100)) {
+        else if (A == HL_A_WRITE && !rd && !imm && (word & 0x100)) {
             bw_bytes = S;
             bw_words = (S + 3) / 4;
             bw_index = 0;
             bw_crc = 0;
             bw_reg = A;
             bw_last = now;
+            hl_block_n = 0;
         }
         // ---- serial: status and the parallel memory bus to the UART ----
         else if (A == 0x26 && rd) {
