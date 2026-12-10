@@ -50,6 +50,12 @@
 // The nuon-probe resident monitor polls with this whole word
 #define LINK_NPOL_WORD  0x4E504F4C  // "NPOL"
 
+// HAL link (A byte, serial device): for programs that call the BIOS HAL's
+// read and write routines themselves, which are not tied to video fields
+#define HL_A_AVAIL  0x40   // read, 1 byte: how many bytes the PC has sent (max 255)
+#define HL_A_READ   0x41   // read, 2 bytes: the next two of them (0 when short)
+#define HL_A_WRITE  0x42   // write, 1 byte or a multi-byte write: bytes for the PC
+
 // Identity modes (set from the log console)
 enum {
     NUONLINK_ID_TTY0 = 0,   // answer as the BIOS serial port (default)
@@ -70,6 +76,9 @@ uint16_t nuonlink_tty_in_free(void);
 int      nuonlink_link_out_read(void);         // LINK_PUT bytes, -1 if none
 bool     nuonlink_link_in_write(uint32_t word);// words for LINK_POLL
 uint16_t nuonlink_link_in_free(void);
+
+bool     nuonlink_hl_in_write(uint8_t byte);   // bytes for HAL link reads
+uint16_t nuonlink_hl_in_free(void);
 
 // One logged frame
 typedef struct {
@@ -109,6 +118,7 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz);
 void nuonlink_reset_state(void);
 void nuonlink_report_error(uint32_t mask, int polls);  // experiment: answer ERROR with mask
 void nuonlink_adopt(int identity_mode, int dev_id);  // become a device the BIOS already branded
+void nuonlink_adopt_both(int serial_id, int pad_id); // both devices, already branded
 int nuonlink_toggle_drive(void);            // DATA drive 12 mA <-> 4 mA, returns mA
 int nuonlink_toggle_reply_ctrl(void);       // experiment: control bit of answers
 void nuonlink_set_reply_delay(int cycles);    // clock cycles before an answer

@@ -141,6 +141,13 @@ static void console_command(char c)
         nuonlink_adopt(NUONLINK_ID_TTY0, c == '!' ? 1 : c == '@' ? 2 : c == '#' ? 3 : 4);
         log_puts("identity: serial port, adopted a known device ID (no enumeration)\r\n");
         break;
+    case '%':
+        // become the serial port and gamepad the BIOS knows as devices 1
+        // and 2 (after reflashing the adapter while the player runs)
+        identity = NUONLINK_ID_BOTH;
+        nuonlink_adopt_both(1, 2);
+        log_puts("identity: serial port 1 and gamepad 2, adopted (no enumeration)\r\n");
+        break;
     case 'A': case 'X': case 'Y':
         // gamepad identity: tap A (A), Start (X) or the NUON button (Y)
         nuonlink_set_buttons(c == 'A' ? 0x4000 : c == 'X' ? 0x2000 : 0x1000);
@@ -287,16 +294,20 @@ void app_task(void)
     while (tud_cdc_n_available(CDC_TTY) && nuonlink_tty_in_free())
         nuonlink_tty_in_write((uint8_t)tud_cdc_n_read_char(CDC_TTY));
 
-    // link: bytes -> PC; PC bytes -> big-endian words
+    // link: bytes -> PC; PC bytes -> the HAL link, and as big-endian words
+    // to the raw link (dropped when nothing polls it)
     while (tud_cdc_n_write_available(CDC_LINK) && (b = nuonlink_link_out_read()) >= 0)
         tud_cdc_n_write_char(CDC_LINK, (char)b);
     tud_cdc_n_write_flush(CDC_LINK);
     static uint32_t partial;
     static int partial_n;
-    while (tud_cdc_n_available(CDC_LINK) && nuonlink_link_in_free()) {
-        partial = (partial << 8) | (uint8_t)tud_cdc_n_read_char(CDC_LINK);
+    while (tud_cdc_n_available(CDC_LINK) && nuonlink_hl_in_free()) {
+        uint8_t in = (uint8_t)tud_cdc_n_read_char(CDC_LINK);
+        nuonlink_hl_in_write(in);
+        partial = (partial << 8) | in;
         if (++partial_n == 4) {
-            nuonlink_link_in_write(partial);
+            if (nuonlink_link_in_free())
+                nuonlink_link_in_write(partial);
             partial_n = 0;
         }
     }

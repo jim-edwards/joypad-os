@@ -153,6 +153,7 @@ RING(tty_out, uint8_t, 1024)    // UART THR -> PC
 RING(tty_in, uint8_t, 256)      // PC -> UART RBR
 RING(link_out, uint8_t, 1024)   // LINK_PUT -> PC
 RING(link_in, uint32_t, 256)    // PC -> LINK_POLL
+RING(hl_in, uint8_t, 4096)      // PC -> HAL link reads (A=0x41)
 RING(logq, nuonlink_log_t, 1024)
 
 int nuonlink_tty_out_read(void) { uint8_t b; return tty_out_pop(&b) ? b : -1; }
@@ -161,6 +162,8 @@ uint16_t nuonlink_tty_in_free(void) { return tty_in_free(); }
 int nuonlink_link_out_read(void) { uint8_t b; return link_out_pop(&b) ? b : -1; }
 bool nuonlink_link_in_write(uint32_t w) { return link_in_push(w); }
 uint16_t nuonlink_link_in_free(void) { return link_in_free(); }
+bool nuonlink_hl_in_write(uint8_t b) { return hl_in_push(b); }
+uint16_t nuonlink_hl_in_free(void) { return hl_in_free(); }
 bool nuonlink_log_read(nuonlink_log_t *out) { return logq_pop(out); }
 
 static volatile bool verbose;
@@ -226,6 +229,7 @@ const uint32_t *nuonlink_capture_buf(int *words, uint32_t *sample_hz)
 }
 void nuonlink_reset_state(void) { reset_request = true; }
 static volatile int adopt_id = -1;   // see nuonlink_adopt
+static volatile int adopt_pad_id = -1;
 // Experiment: answer ERROR with this mask for the next error_polls polls
 static volatile uint32_t error_mask;
 static volatile int error_polls;
@@ -270,6 +274,12 @@ void nuonlink_set_identity(int mode) { identity = mode; reset_request = true; }
 // Take over an ID the BIOS already knows (no enumeration): identity and
 // branded state are set by core 1 at the next frame.
 void nuonlink_adopt(int identity_mode, int dev_id) { identity = identity_mode; adopt_id = dev_id; }
+void nuonlink_adopt_both(int serial_id, int pad_id)
+{
+    identity = NUONLINK_ID_BOTH;
+    adopt_pad_id = pad_id;
+    adopt_id = serial_id;
+}
 void nuonlink_get_counters(uint32_t *frames, uint32_t *answers, uint32_t *logged)
 {
     *frames = n_frames; *answers = n_answers; *logged = n_logged;
@@ -391,7 +401,8 @@ static bool routine(uint8_t a, bool read)
     // Only the status polls the BIOS sends every 5 ms once a device is up;
     // everything else is wanted while enumeration is being worked out.
     (void)read;
-    return a == 0x84 || a == 0x88 || a == LINK_A_POLL;
+    return a == 0x84 || a == 0x88 || a == LINK_A_POLL ||
+           a == HL_A_AVAIL || a == HL_A_READ || a == HL_A_WRITE;
 }
 
 // ============================================================================
@@ -453,6 +464,11 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         if (adopt_id >= 0) {
             dev[0].on = true; dev[0].branded = true; dev[0].id = (uint8_t)adopt_id;
             dev[0].atod_done = false;
+            dev[1].on = adopt_pad_id >= 0;
+            dev[1].branded = adopt_pad_id >= 0;
+            dev[1].id = adopt_pad_id >= 0 ? (uint8_t)adopt_pad_id : 0;
+            dev[1].atod_done = false;
+            adopt_pad_id = -1;
             bw_words = 0;
             // the UART as the BIOS left it (N501 init values), ready to send:
             // the pending THRE interrupt wakes a driver that is waiting
@@ -474,19 +490,22 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                     bw_crc = crc_byte(b, bw_crc);
                     if (bw_bytes > 0) {
                         if (bw_reg == 0x10) uart_write(mem_addr & 7, b);
+                        else if (bw_reg == HL_A_WRITE) link_out_push(b);
                         bw_bytes--;
                     }
                 }
                 bw_index++;
                 bw_last = now;
                 bw_words--;
+                bool quiet = bw_reg == HL_A_WRITE && !verbose;
                 if (bw_words == 0) {
                     // all words in: acknowledge with their CRC-16 (the HAL
                     // queues these writes expecting two CRC bytes back)
                     respond((uint32_t)bw_crc << 16);
                     bw_words = 0;
-                    log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, true, (uint32_t)bw_crc << 16);
-                } else {
+                    if (!quiet)
+                        log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, true, (uint32_t)bw_crc << 16);
+                } else if (!quiet) {
                     log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, false, 0);
                 }
                 continue;
@@ -658,6 +677,29 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         }
         else if (!d->serial) {
             handled = false;
+        }
+        // ---- serial: the HAL link, for programs that call the HAL's
+        // read and write themselves (bytes to and from the debug link port)
+        else if (A == HL_A_AVAIL && rd) {
+            uint16_t n = hl_in_count();
+            ANSWER(crc_data_packet(n > 255 ? 255 : n, 1));
+        }
+        else if (A == HL_A_READ && rd) {
+            uint8_t b0 = 0, b1 = 0;
+            hl_in_pop(&b0);
+            hl_in_pop(&b1);
+            ANSWER(crc_data_packet((uint32_t)b0 << 8 | b1, 2));
+        }
+        else if (A == HL_A_WRITE && !rd && imm) {
+            link_out_push(C8);
+        }
+        else if (A == HL_A_WRITE && !rd && (word & 0x100)) {
+            bw_bytes = S;
+            bw_words = (S + 3) / 4;
+            bw_index = 0;
+            bw_crc = 0;
+            bw_reg = A;
+            bw_last = now;
         }
         // ---- serial: status and the parallel memory bus to the UART ----
         else if (A == 0x26 && rd) {
