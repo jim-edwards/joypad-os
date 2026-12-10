@@ -120,8 +120,14 @@ void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycle
 int nuonlink_get_reply_delay(void) { return reply_delay; }
 
 // value is the word as the player reads it
+// When the last answer went out: the reader also hears our own answer on
+// DATA, as one or two garbage frames, which must not be taken for commands
+static volatile uint32_t answer_us;
+#define SELF_WINDOW_US 90   // they end within ~50 us; the next command comes after ~170 us
+
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
+    answer_us = time_us_32();
     int n = reply_delay;
     for (int d = 0; d < n; d++) {
         while (!gpio_get(CLKIN_PIN)) tight_loop_contents();
@@ -459,6 +465,11 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             packet = (packet << 32) | pio_sm_get(pio, sm_read);
         }
         uint32_t now = time_us_32();
+        if (now - answer_us < SELF_WINDOW_US) {
+            // our own answer, heard back
+            if (verbose) log_frame(LOGK_FRAME, 0, (uint32_t)packet, (uint8_t)((packet >> 32) & 1), false, 0);
+            continue;
+        }
         uint32_t word = (uint32_t)packet;
         if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
             cap_start();
