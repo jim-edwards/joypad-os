@@ -34,7 +34,7 @@ extern uint32_t __rev(uint32_t);   // bit reverse (CMSIS name, as nuon_device.c)
 
 static PIO pio;
 static uint sm_read, sm_send;
-static uint send_offset;
+static uint send_offset, read_offset;
 // pflink_send.pio sends the control bit with its 9th instruction
 #define SEND_CTRL_INSN 8
 
@@ -120,20 +120,34 @@ void nuonlink_set_reply_delay(int cycles) { reply_delay = cycles < 1 ? 1 : cycle
 int nuonlink_get_reply_delay(void) { return reply_delay; }
 
 // value is the word as the player reads it
-// When the last answer went out: the reader also hears our own answer on
-// DATA, as one or two garbage frames, which must not be taken for commands
-static volatile uint32_t answer_us;
-#define SELF_WINDOW_US 50   // they end 25-40 us after it; the player's next command 60 us or more
+//
+// The reader also hears our own answer on DATA: it takes the answer's start
+// bit for a command's and frames the answer as one command, and a 1 in the
+// answer's last bits starts another that runs on into the player's next
+// command. When the answer is out, the reader is restarted and its FIFO
+// emptied, so nothing it heard while we drove DATA is taken for a command.
+#define ANSWER_TIMEOUT_US 200   // an answer takes about 40 us
 
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
-    answer_us = time_us_32();
     int n = reply_delay;
     for (int d = 0; d < n; d++) {
         while (!gpio_get(CLKIN_PIN)) tight_loop_contents();
         while (gpio_get(CLKIN_PIN)) tight_loop_contents();
     }
     pio_sm_put_blocking(pio, sm_send, __rev(value));
+    // Done when the word has been taken and the program is back at its pull
+    // (checked in this order: the pull takes the word, then leaves)
+    uint32_t start = time_us_32();
+    while (time_us_32() - start < ANSWER_TIMEOUT_US) {
+        if (pio_sm_is_tx_fifo_empty(pio, sm_send) && pio_sm_get_pc(pio, sm_send) == send_offset)
+            break;
+    }
+    pio_sm_set_enabled(pio, sm_read, false);
+    pio_sm_clear_fifos(pio, sm_read);
+    pio_sm_restart(pio, sm_read);
+    pio_sm_exec(pio, sm_read, pio_encode_jmp(read_offset));
+    pio_sm_set_enabled(pio, sm_read, true);
 }
 
 // ============================================================================
@@ -388,6 +402,7 @@ void nuonlink_init(void)
     crc_build_lut();
     pio = pio0;
     uint off_read = pio_add_program(pio, &polyface_read_program);
+    read_offset = off_read;
     sm_read = pio_claim_unused_sm(pio, true);
     polyface_read_program_init(pio, sm_read, off_read, DATAIO_PIN);
     uint off_send = pio_add_program(pio, &pflink_send_program);
@@ -465,11 +480,6 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             packet = (packet << 32) | pio_sm_get(pio, sm_read);
         }
         uint32_t now = time_us_32();
-        if (now - answer_us < SELF_WINDOW_US) {
-            // our own answer, heard back
-            if (verbose) log_frame(LOGK_FRAME, 0, (uint32_t)packet, (uint8_t)((packet >> 32) & 1), false, 0);
-            continue;
-        }
         uint32_t word = (uint32_t)packet;
         if (cap_state == 1 && ((word >> 17) & 0xFF) == cap_trigger && (packet >> 32) & 1)
             cap_start();
