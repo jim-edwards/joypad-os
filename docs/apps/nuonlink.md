@@ -21,17 +21,28 @@ On the PC it shows up as three USB serial ports:
 | `Nuon bus log` | the player's Polyface frames as text, and a console for the adapter |
 | `Nuon debug link` | the HAL link: bytes for programs that use the BIOS HAL's controller port routines directly |
 
-The HAL link is faster than the tty (about 2.4 KB/s each way on a Samsung
-DVD-N501) and keeps working while a program is stopped, which a debug stub
-needs. It uses registers of the serial device, and every transfer can be
-repeated after a CRC error:
+The HAL link is much faster than the tty (about 17 KB/s each way on a
+Samsung DVD-N501) and keeps working while a program is stopped, which a
+debug stub needs. It uses registers of the serial device, and every
+transfer can be repeated after a CRC error:
 
 | Register | Access | Meaning |
 |----------|--------|---------|
 | `0x40` | read 2 | bytes from the PC waiting (up to 255), last commit sequence |
+| `0x41` | read 2 to 64 | the same 2 bytes, then the bytes waiting, not consumed |
 | `0x42` | multi-byte write | a sequence byte, then bytes for the PC; a repeated sequence is dropped (0 always starts afresh) |
 | `0x43` | immediate write | `sequence << 5 \| pairs`: consumes 2 × pairs bytes, once per sequence |
-| `0x50`–`0x5F` | read 2 | the 2 bytes at offset 2 × (register − 0x50), not consumed |
+| `0x50`–`0x5F` | read 2 to 64 | the bytes from offset 2 × (register − 0x50), not consumed |
+
+A read of more than 2 bytes is answered with several answer words: the
+bytes, then their CRC-16, packed from the top of each word. The fast way
+to take bytes from the PC is a commit of what the last read returned and
+a read of `0x41` queued together; the read's commit sequence shows
+whether the commit was carried out.
+
+A write reaches the PC at the player's next HAL link transfer: only the
+player knows whether the CRC the adapter answered matched, and when it did
+not, it sends the same block again, which replaces the garbled one.
 
 The [nuon-llvm wiki's Debugging page](https://github.com/jim-edwards/nuon-llvm/wiki/Debugging)
 describes the debugger that uses it (LLDB on the player).

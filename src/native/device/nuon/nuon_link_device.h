@@ -49,9 +49,11 @@
 // The HAL does not retry a transfer whose CRC fails, so every operation can
 // be repeated safely:
 #define HL_A_STATUS 0x40   // read, 2 bytes: bytes from the PC waiting (max 255), last commit sequence
+#define HL_A_RECV   0x41   // read 2 to 64: the status (2 bytes), then the bytes waiting, not consumed
 #define HL_A_COMMIT 0x43   // immediate write: C = sequence << 5 | pairs; consumes 2 * pairs bytes, once per sequence
-#define HL_A_WRITE  0x42   // multi-byte write: a sequence byte, then bytes for the PC; a repeated sequence is dropped (0 always passes: a new start)
-#define HL_A_PEEK   0x50   // 0x50..0x5F: read, 2 bytes at offset 2 * (A - 0x50), not consumed
+#define HL_A_WRITE  0x42   // multi-byte write: a sequence byte, then bytes for the PC (sent on at the next HAL link transfer: the same sequence again first replaces them); a sequence already sent on is dropped (0 always passes: a new start)
+#define HL_READ_MAX 64     // most bytes one read of 0x41 or a peek register returns
+#define HL_A_PEEK   0x50   // 0x50..0x5F: read 2 to 64 bytes at offset 2 * (A - 0x50), not consumed
 
 // Identity modes (set from the log console)
 enum {

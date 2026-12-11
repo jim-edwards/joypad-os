@@ -94,25 +94,55 @@ static uint8_t eparity(uint32_t data)
 #define PLAYER_OFF_US 3000000   // no bus clock for this long: the player is off (the
                                 // clock pauses for more than 200 ms while a CD-R starts)
 
-static void __no_inline_not_in_flash_func(respond)(uint32_t value)
+#define BURST_GAP 2             // clock cycles between the words of an answer
+
+// An answer of n words: a read of more than 2 bytes is answered with the
+// bytes and their CRC-16 over several words, each sent as its own answer.
+static void __no_inline_not_in_flash_func(respond_words)(const uint32_t *value, int n)
 {
-    for (int d = 0; d < REPLY_DELAY; d++) {
-        while (!gpio_get(CLKIN_PIN)) tight_loop_contents();
-        while (gpio_get(CLKIN_PIN)) tight_loop_contents();
-    }
-    pio_sm_put_blocking(pio, sm_send, __rev(value));
-    // Done when the word has been taken and the program is back at its pull
-    // (checked in this order: the pull takes the word, then leaves)
-    uint32_t start = time_us_32();
-    while (time_us_32() - start < ANSWER_TIMEOUT_US) {
-        if (pio_sm_is_tx_fifo_empty(pio, sm_send) && pio_sm_get_pc(pio, sm_send) == send_offset)
-            break;
+    for (int k = 0; k < n; k++) {
+        for (int d = k ? BURST_GAP : REPLY_DELAY; d > 0; d--) {
+            while (!gpio_get(CLKIN_PIN)) tight_loop_contents();
+            while (gpio_get(CLKIN_PIN)) tight_loop_contents();
+        }
+        pio_sm_put_blocking(pio, sm_send, __rev(value[k]));
+        // Done when the word has been taken and the program is back at its
+        // pull (checked in this order: the pull takes the word, then leaves)
+        uint32_t start = time_us_32();
+        while (time_us_32() - start < ANSWER_TIMEOUT_US) {
+            if (pio_sm_is_tx_fifo_empty(pio, sm_send) && pio_sm_get_pc(pio, sm_send) == send_offset)
+                break;
+        }
     }
     pio_sm_set_enabled(pio, sm_read, false);
     pio_sm_clear_fifos(pio, sm_read);
     pio_sm_restart(pio, sm_read);
     pio_sm_exec(pio, sm_read, pio_encode_jmp(read_offset));
     pio_sm_set_enabled(pio, sm_read, true);
+}
+
+static void __no_inline_not_in_flash_func(respond)(uint32_t value)
+{
+    respond_words(&value, 1);
+}
+
+// The answer to a read of S bytes: the bytes, then their CRC-16, packed
+// from the top of ceil((S + 2) / 4) words. Returns the first word.
+static uint32_t __no_inline_not_in_flash_func(answer_bytes)(const uint8_t *b, int S)
+{
+    static uint32_t words[(HL_READ_MAX + 2 + 3) / 4];
+    int nw = (S + 2 + 3) / 4;
+    uint16_t crc = 0;
+
+    for (int k = 0; k < nw; k++) words[k] = 0;
+    for (int k = 0; k < S; k++) {
+        crc = crc_byte(b[k], crc);
+        words[k / 4] |= (uint32_t)b[k] << (24 - 8 * (k % 4));
+    }
+    words[S / 4] |= (uint32_t)(crc >> 8) << (24 - 8 * (S % 4));
+    words[(S + 1) / 4] |= (uint32_t)(crc & 0xff) << (24 - 8 * ((S + 1) % 4));
+    respond_words(words, nw);
+    return words[0];
 }
 
 // ============================================================================
@@ -139,6 +169,42 @@ RING(tty_in, uint8_t, 256)      // PC -> UART RBR
 RING(hl_out, uint8_t, 1024)     // HAL link writes -> PC
 RING(hl_in, uint8_t, 4096)      // PC -> HAL link reads
 RING(logq, nuonlink_log_t, 1024)
+
+// A HAL link write is held back until the next HAL link transfer: only the
+// player knows whether the CRC we answered matched, and when it did not, it
+// sends the block again with the same sequence byte. That copy takes the
+// held one's place; the next read, commit or write of another block shows
+// the held one arrived intact, and passes it on to the PC.
+#define HL_HOLD_US 20000            // or after this long with nothing else
+static uint8_t hl_held[128];
+static int hl_held_n;               // 0: nothing held
+static int hl_write_seq = -1;       // sequence byte of the last write passed on
+static uint32_t hl_held_at;
+
+static void __no_inline_not_in_flash_func(hl_release)(void)
+{
+    if (!hl_held_n) return;
+    hl_write_seq = hl_held[0];
+    for (int k = 1; k < hl_held_n; k++)
+        hl_out_push(hl_held[k]);
+    hl_held_n = 0;
+}
+
+// A block has come in whole (its first byte is the sequence byte)
+static void __no_inline_not_in_flash_func(hl_block_in)(const uint8_t *b, int n, uint32_t now)
+{
+    if (hl_held_n && b[0] == hl_held[0]) {
+        // the player sent the held block again: its first copy was garbled
+    } else {
+        hl_release();
+        if (b[0] != 0 && b[0] == hl_write_seq)
+            return;                 // a block already passed on, sent again
+    }
+    for (int k = 0; k < n; k++)
+        hl_held[k] = b[k];
+    hl_held_n = n;
+    hl_held_at = now;
+}
 
 int nuonlink_tty_out_read(void) { uint8_t b; return tty_out_pop(&b) ? b : -1; }
 bool nuonlink_tty_in_write(uint8_t b) { return tty_in_push(b); }
@@ -294,7 +360,7 @@ static bool routine(uint8_t a, bool read)
     // Only the status polls the BIOS sends every 5 ms once a device is up;
     // everything else is wanted while enumeration is being worked out.
     (void)read;
-    return a == 0x84 || a == 0x88 || a == HL_A_STATUS ||
+    return a == 0x84 || a == 0x88 || a == HL_A_STATUS || a == HL_A_RECV ||
            a == HL_A_COMMIT || a == HL_A_WRITE || (a & 0xF0) == HL_A_PEEK;
 }
 
@@ -337,7 +403,6 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
     int bw_words = 0, bw_index = 0, bw_bytes = 0;
     uint8_t hl_block[128];          // a HAL link write, until its last word
     int hl_block_n = 0;
-    int hl_write_seq = -1;          // sequence byte of the last write passed on
     uint8_t hl_commit_seq = 0xFF;   // sequence of the last commit carried out
     uint8_t bw_reg = 0;
     uint32_t bw_last = 0;
@@ -362,6 +427,8 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                 } else if (!player_off && time_us_32() - clk_seen > PLAYER_OFF_US) {
                     player_off = true;
                 }
+                if (hl_held_n && time_us_32() - hl_held_at > HL_HOLD_US)
+                    hl_release();
             }
             packet = (packet << 32) | pio_sm_get(pio, sm_read);
         }
@@ -375,6 +442,7 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             adopt_pad_id = -1;
             mem_addr = 0;
             hl_block_n = 0;
+            hl_held_n = 0;
             hl_write_seq = -1;
             hl_commit_seq = 0xFF;
             while (hl_in_pop(&b))
@@ -429,12 +497,9 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
                     // queues these writes expecting two CRC bytes back)
                     respond((uint32_t)bw_crc << 16);
                     bw_words = 0;
-                    // HAL link: pass the bytes on once per sequence byte
-                    if (bw_reg == HL_A_WRITE && hl_block_n > 0 && (hl_block[0] == 0 || hl_block[0] != hl_write_seq)) {
-                        hl_write_seq = hl_block[0];
-                        for (int k = 1; k < hl_block_n; k++)
-                            hl_out_push(hl_block[k]);
-                    }
+                    // HAL link: the bytes go to the PC once per sequence byte
+                    if (bw_reg == HL_A_WRITE && hl_block_n > 0)
+                        hl_block_in(hl_block, hl_block_n, now);
                     if (!quiet)
                         log_frame(LOGK_BURST_W, (uint8_t)(bw_index - 1), word, bit32, true, (uint32_t)bw_crc << 16);
                 } else if (!quiet) {
@@ -484,6 +549,12 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
             for (int k = 1; k >= 0; k--)
                 if (dev[k].on && !dev[k].branded) d = &dev[k];
         }
+
+        // The player's next HAL link transfer after a write: the write
+        // arrived intact
+        if (hl_held_n && d && d->serial && to &&
+            (A == HL_A_STATUS || A == HL_A_RECV || A == HL_A_COMMIT || (A & 0xF0) == HL_A_PEEK))
+            hl_release();
 
         // ---- broadcast: enumeration and status polls ----
         if (A == 0xB1 && S == 0 && C == 0 && !to) {                 // RESET
@@ -590,6 +661,22 @@ void __not_in_flash_func(nuonlink_core1_task)(void)
         else if (A == HL_A_STATUS && rd) {
             uint16_t n = hl_in_count();
             ANSWER(crc_data_packet((uint32_t)(n > 255 ? 255 : n) << 8 | hl_commit_seq, 2));
+        }
+        else if (A == HL_A_RECV && rd && S >= 2 && S <= HL_READ_MAX) {
+            uint16_t n = hl_in_count();
+            uint8_t b[HL_READ_MAX];
+            b[0] = (uint8_t)(n > 255 ? 255 : n);
+            b[1] = hl_commit_seq;
+            for (int k = 2; k < S; k++)
+                b[k] = k - 2 < n ? hl_in_peek((uint16_t)(k - 2)) : 0;
+            ans = answer_bytes(b, S); answered = true; n_answers++;
+        }
+        else if ((A & 0xF0) == HL_A_PEEK && rd && S > 2 && S <= HL_READ_MAX) {
+            uint16_t off = (uint16_t)(2 * (A - HL_A_PEEK)), n = hl_in_count();
+            uint8_t b[HL_READ_MAX];
+            for (int k = 0; k < S; k++)
+                b[k] = off + k < n ? hl_in_peek((uint16_t)(off + k)) : 0;
+            ans = answer_bytes(b, S); answered = true; n_answers++;
         }
         else if ((A & 0xF0) == HL_A_PEEK && rd) {
             uint16_t off = (uint16_t)(2 * (A - HL_A_PEEK)), n = hl_in_count();
