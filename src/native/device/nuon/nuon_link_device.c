@@ -127,7 +127,8 @@ int nuonlink_get_reply_delay(void) { return reply_delay; }
 // command. When the answer is out, the reader is restarted and its FIFO
 // emptied, so nothing it heard while we drove DATA is taken for a command.
 #define ANSWER_TIMEOUT_US 200   // an answer takes about 40 us
-#define PLAYER_OFF_US 200000    // no bus clock for this long: the player is off
+#define PLAYER_OFF_US 3000000   // no bus clock for this long: the player is off (the
+                                // clock pauses for more than 200 ms while a CD-R starts)
 
 static void __no_inline_not_in_flash_func(respond)(uint32_t value)
 {
